@@ -579,7 +579,7 @@ impl LibraryStore {
     ///   and skips chapters already saved on disk (idempotent, zero duplicates).
     /// - In `"single-cbz"` mode: merges every canonical chapter's pages in story order into
     ///   one clean `<Series> - Volume <V>.cbz` archive.
-    pub async fn download_volume<P, F>(
+    pub async fn download_volume<P, Fut, F>(
         &self,
         client: &Client,
         item: &CatalogItem,
@@ -591,8 +591,9 @@ impl LibraryStore {
         mut on_progress: F,
     ) -> Result<VolumeDownloadOutcome>
     where
-        P: AsyncFnMut(&Chapter) -> std::result::Result<Vec<String>, String>,
-        F: FnMut(DownloadProgress),
+        P: FnMut(String) -> Fut + Send,
+        Fut: std::future::Future<Output = std::result::Result<Vec<String>, String>> + Send,
+        F: FnMut(DownloadProgress) + Send,
     {
         // Hard invariant: deduplicate chapters and remove unreadable external-only links.
         let mut unique_chapters: Vec<Chapter> = deduplicate_chapters(chapters)
@@ -645,7 +646,7 @@ impl LibraryStore {
                     status: "downloading".into(),
                 });
 
-                let urls = resolve_pages(ch)
+                let urls = resolve_pages(ch.id.clone())
                     .await
                     .map_err(LibraryError::Message)?;
                 if urls.is_empty() {
@@ -719,7 +720,7 @@ impl LibraryStore {
                     continue;
                 }
 
-                let urls = resolve_pages(ch)
+                let urls = resolve_pages(ch.id.clone())
                     .await
                     .map_err(LibraryError::Message)?;
                 if urls.is_empty() {
@@ -952,6 +953,27 @@ mod tests {
         assert_eq!(sha.len(), 64);
         assert!(dest.exists());
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn download_volume_future_is_send() {
+        fn assert_send<F: std::future::Future + Send>(_: &F) {}
+        let root = std::env::temp_dir().join("folio-send-check");
+        let store = LibraryStore::new(root.join("data"), root.join("downloads")).unwrap();
+        let client = Client::new();
+        let item = test_item("gutenberg:1");
+        let fut = store.download_volume(
+            &client,
+            &item,
+            "Volume 1",
+            vec![],
+            "folder",
+            None,
+            |_ch_id: String| async move { Ok(vec![]) },
+            |_| {},
+        );
+        assert_send(&fut);
         let _ = fs::remove_dir_all(&root);
     }
 }

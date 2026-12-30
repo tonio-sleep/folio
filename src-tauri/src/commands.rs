@@ -177,9 +177,8 @@ pub async fn download_volume(
             chapters,
             &resolved_mode,
             custom_dir.as_deref(),
-            |ch: &Chapter| {
+            |ch_id: String| {
                 let sources = sources.clone();
-                let ch_id = ch.id.clone();
                 async move {
                     let pages = sources.get_chapter_pages(&ch_id).await?;
                     Ok(if data_saver && !pages.data_saver_pages.is_empty() {
