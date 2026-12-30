@@ -7,7 +7,11 @@ description = "Fast, clean book & manga discovery, reader, and library manager"
 
 [lib]
 name = "folio_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
+
+[features]
+# Embeds the built Svelte UI (../build) directly inside the binary.
+custom-protocol = ["tauri/custom-protocol"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

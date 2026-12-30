@@ -1,0 +1,79 @@
+name: Release Windows EXE
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag name (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows x64 EXE
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install frontend dependencies & verify
+        run: |
+          npm ci
+          npm run check
+          npm test
+          npm run build
+
+      - name: Run Rust unit tests
+        run: cargo test -p fl-core -p fl-sources -p fl-library
+
+      - name: Build Folio.exe and Windows NSIS installer
+        run: npx tauri build --bundles nsis
+
+      - name: Stage release binaries & checksums
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          $exe = Get-ChildItem -Path @("target\release\folio.exe", "src-tauri\target\release\folio.exe") -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { throw "Could not find built folio.exe" }
+          Copy-Item $exe.FullName "release-assets\Folio.exe"
+          Get-ChildItem -Path @("target\release\bundle\nsis\*.exe", "src-tauri\target\release\bundle\nsis\*.exe") -ErrorAction SilentlyContinue | ForEach-Object {
+            Copy-Item $_.FullName "release-assets\$($_.Name)"
+          }
+          $hashes = Get-ChildItem "release-assets\*.exe" | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$h  $($_.Name)"
+          }
+          $hashes | Out-File -Encoding utf8NoBOM "release-assets\SHA256SUMS.txt"
+          Get-ChildItem "release-assets"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: "Folio ${{ inputs.tag || github.ref_name }}"
+          generate_release_notes: true
+          body: |
+            ## Downloads (Windows 10 / 11 x64)
+
+            - **`Folio.exe`** — Portable single-file executable (no installer required; uses the built-in Windows Edge WebView2 runtime).
+            - **`Folio_*_x64-setup.exe`** — Standard Windows installer with Start menu & desktop shortcuts.
+            - **`SHA256SUMS.txt`** — SHA-256 verification checksums.
+          files: release-assets/*

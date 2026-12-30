@@ -95,6 +95,10 @@ Press `?` anywhere in Folio to open the shortcut reference.
 folio --cli search "frankenstein" --kind book --limit 5 | jq '.result.items[].title'
 ```
 
+## Installation
+
+**Windows (10 / 11 x64).** Download **`Folio.exe`** (portable, no installer needed) or the Windows setup installer from [GitHub Releases](https://github.com/tonio-sleep/folio/releases/latest). It uses the built-in Microsoft Edge WebView2 Runtime already included in Windows 10 and 11.
+
 ## Building from Source
 
 Requirements: [Rust](https://rustup.rs) (edition 2024) and [Node.js](https://nodejs.org) 22 or newer. On Linux, Tauri 2 also requires the standard WebKitGTK development headers.
