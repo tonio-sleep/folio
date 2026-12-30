@@ -9,15 +9,18 @@
     type Settings,
     type SourceId,
     type ThemeMode,
+    type VolumeDownloadMode,
   } from "./types";
 
   interface Props {
     settings: Settings;
     onUpdate: (next: Settings) => void;
+    onPickFolder: () => void;
+    onOpenFolder: () => void;
     onClose: () => void;
   }
 
-  let { settings, onUpdate, onClose }: Props = $props();
+  let { settings, onUpdate, onPickFolder, onOpenFolder, onClose }: Props = $props();
 
   let newFeedName = $state("");
   let newFeedUrl = $state("");
@@ -66,13 +69,14 @@
   }
 </script>
 
-<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-<div class="modal-backdrop" onclick={onClose}>
+<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_noninteractive_element_interactions -->
+<div class="modal-backdrop" role="presentation" onclick={onClose}>
   <div
     class="modal-sheet glass-pop"
     role="dialog"
     aria-modal="true"
     aria-label="Folio Settings"
+    tabindex="-1"
     onclick={(e) => e.stopPropagation()}
   >
     <div class="sheet-header">
@@ -84,22 +88,19 @@
 
     <div class="seg-group tabs-row">
       <button
-        class="seg-btn"
-        class:active={activeTab === "appearance"}
+        class={["seg-btn", activeTab === "appearance" && "active"]}
         onclick={() => (activeTab = "appearance")}
       >
         Appearance
       </button>
       <button
-        class="seg-btn"
-        class:active={activeTab === "sources"}
+        class={["seg-btn", activeTab === "sources" && "active"]}
         onclick={() => (activeTab = "sources")}
       >
         Sources &amp; OPDS
       </button>
       <button
-        class="seg-btn"
-        class:active={activeTab === "reader"}
+        class={["seg-btn", activeTab === "reader" && "active"]}
         onclick={() => (activeTab = "reader")}
       >
         Reader &amp; Downloads
@@ -117,8 +118,7 @@
             {#each DESIGN_STYLES as style}
               <button
                 id={`design-${style}`}
-                class="seg-btn"
-                class:active={settings.design === style}
+                class={["seg-btn", settings.design === style && "active"]}
                 onclick={() => setDesign(style)}
               >
                 {style === "glass" ? "Glass" : "Neumorphic"}
@@ -136,8 +136,7 @@
             {#each THEME_MODES as mode}
               <button
                 id={`theme-${mode}`}
-                class="seg-btn"
-                class:active={settings.theme === mode}
+                class={["seg-btn", settings.theme === mode && "active"]}
                 onclick={() => setTheme(mode)}
               >
                 {mode.charAt(0).toUpperCase() + mode.slice(1)}
@@ -151,11 +150,9 @@
           <p class="hint">Ten contrast-checked WCAG AA accents across both themes.</p>
           <div class="swatch-grid">
             {#each ACCENT_ORDER as name}
-              {@const color = ACCENTS[name].dark.accent}
               <button
-                class="swatch"
-                class:active={settings.accent === name}
-                style="--sw: {color};"
+                class={["swatch", settings.accent === name && "active"]}
+                style="--sw: {ACCENTS[name].dark.accent};"
                 onclick={() => setAccent(name)}
                 title={name}
                 aria-label={`Accent ${name}`}
@@ -175,11 +172,10 @@
           <p class="hint">All built-in providers use official public or open-access APIs with zero keys required.</p>
           <div class="source-list">
             {#each SOURCES_META as src}
-              {@const enabled = settings.enabledSources.includes(src.id)}
               <label class="source-item">
                 <input
                   type="checkbox"
-                  checked={enabled}
+                  checked={settings.enabledSources.includes(src.id)}
                   onchange={() => toggleSource(src.id)}
                 />
                 <div class="source-info">
@@ -242,6 +238,70 @@
       </div>
     {:else}
       <div class="section">
+        <div class="setting-block">
+          <h3>Download Folder</h3>
+          <p class="hint">Pick where Folio saves books, papers, and manga volumes.</p>
+          <div class="folder-picker-row">
+            <input
+              class="inset-field text-input full"
+              type="text"
+              value={settings.downloadDir}
+              onchange={(e) =>
+                onUpdate({ ...settings, downloadDir: (e.currentTarget as HTMLInputElement).value })}
+            />
+            <button class="pill-btn primary" onclick={onPickFolder}>
+              <Icon name="folder" size={14} />
+              <span>Browse…</span>
+            </button>
+            <button class="pill-btn" onclick={onOpenFolder} title="Open folder in Explorer">
+              <Icon name="folder-open" size={14} />
+            </button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <h3>Volume Download Format</h3>
+            <p class="hint">Save deduplicated chapters cleanly inside a Volume folder or merged into one Volume CBZ.</p>
+          </div>
+          <div class="seg-group">
+            {#each [["folder", "Chapter CBZs"], ["single-cbz", "Single Vol CBZ"]] as [mode, label]}
+              <button
+                class={["seg-btn", settings.volumeDownloadMode === mode && "active"]}
+                onclick={() => onUpdate({ ...settings, volumeDownloadMode: mode as VolumeDownloadMode })}
+              >
+                {label}
+              </button>
+            {/each}
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <h3>Auto-Organize Subfolders</h3>
+            <p class="hint">Group downloads into Books/, Papers/, and Manga/&lt;Series&gt;/Volume X/.</p>
+          </div>
+          <button
+            class={["pill-btn", settings.organizeSubfolders && "active"]}
+            onclick={() => onUpdate({ ...settings, organizeSubfolders: !settings.organizeSubfolders })}
+          >
+            {settings.organizeSubfolders ? "Organized" : "Flat Folder"}
+          </button>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <h3>Deduplicate Manga Chapters</h3>
+            <p class="hint">Automatically keep only the highest-quality scanlation per chapter number.</p>
+          </div>
+          <button
+            class={["pill-btn", settings.deduplicateChapters && "active"]}
+            onclick={() => onUpdate({ ...settings, deduplicateChapters: !settings.deduplicateChapters })}
+          >
+            {settings.deduplicateChapters ? "Zero Duplicates" : "Show All"}
+          </button>
+        </div>
+
         <div class="setting-row">
           <div>
             <h3>Default Manga Reader Mode</h3>
@@ -250,8 +310,7 @@
           <div class="seg-group">
             {#each [["single", "Single"], ["double", "Double"], ["strip", "Strip"]] as [mode, label]}
               <button
-                class="seg-btn"
-                class:active={settings.readerMode === mode}
+                class={["seg-btn", settings.readerMode === mode && "active"]}
                 onclick={() => onUpdate({ ...settings, readerMode: mode as ReaderMode })}
               >
                 {label}
@@ -262,41 +321,23 @@
 
         <div class="setting-row">
           <div>
-            <h3>Right-to-Left Manga Reading</h3>
-            <p class="hint">Use traditional Japanese right-to-left page turns in Single &amp; Double views.</p>
+            <h3>Right-to-Left Manga &amp; Data Saver</h3>
+            <p class="hint">Traditional RTL page turns and optional MangaDex compressed pages.</p>
           </div>
-          <button
-            class="pill-btn"
-            class:active={settings.readerRtl}
-            onclick={() => onUpdate({ ...settings, readerRtl: !settings.readerRtl })}
-          >
-            {settings.readerRtl ? "RTL Enabled" : "LTR"}
-          </button>
-        </div>
-
-        <div class="setting-row">
-          <div>
-            <h3>MangaDex Data Saver</h3>
-            <p class="hint">Load compressed pages for faster reading on slower connections.</p>
+          <div class="inline-btns">
+            <button
+              class={["pill-btn", settings.readerRtl && "active"]}
+              onclick={() => onUpdate({ ...settings, readerRtl: !settings.readerRtl })}
+            >
+              {settings.readerRtl ? "RTL" : "LTR"}
+            </button>
+            <button
+              class={["pill-btn", settings.dataSaver && "active"]}
+              onclick={() => onUpdate({ ...settings, dataSaver: !settings.dataSaver })}
+            >
+              {settings.dataSaver ? "Data Saver On" : "Full Quality"}
+            </button>
           </div>
-          <button
-            class="pill-btn"
-            class:active={settings.dataSaver}
-            onclick={() => onUpdate({ ...settings, dataSaver: !settings.dataSaver })}
-          >
-            {settings.dataSaver ? "On" : "Off"}
-          </button>
-        </div>
-
-        <div class="setting-block">
-          <h3>Download Directory (Desktop)</h3>
-          <input
-            class="inset-field text-input full"
-            type="text"
-            value={settings.downloadDir}
-            onchange={(e) =>
-              onUpdate({ ...settings, downloadDir: (e.currentTarget as HTMLInputElement).value })}
-          />
         </div>
       </div>
     {/if}
@@ -343,6 +384,18 @@
   .setting-block {
     display: flex;
     flex-direction: column;
+    gap: 8px;
+  }
+
+  .folder-picker-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .inline-btns {
+    display: flex;
+    align-items: center;
     gap: 8px;
   }
 
@@ -436,6 +489,7 @@
   }
 
   .text-input.full {
+    flex: 1;
     width: 100%;
   }
 

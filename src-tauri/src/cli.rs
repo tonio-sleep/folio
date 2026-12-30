@@ -1,9 +1,6 @@
 //! JSON-Lines command-line interface (`folio --cli <command>`) inspired by Lumina.
-//!
-//! Emits one JSON object per line on stdout so scripts and AI agents can search,
-//! inspect chapters, download books/CBZs, and query the local library without opening a window.
 
-use fl_core::{MediaKind, SearchQuery, SortOrder, SourceId};
+use fl_core::{MediaKind, SearchQuery, SortOrder, SourceId, group_chapters_by_volume};
 use fl_library::LibraryStore;
 use fl_sources::SourceClient;
 use serde_json::json;
@@ -36,7 +33,7 @@ pub async fn run_cli(args: &[String], sources: &SourceClient, store: &LibrarySto
         "search" => {
             let query_text = args.get(1).cloned().unwrap_or_default();
             let mut kind = None;
-            let mut limit = 12u32;
+            let mut limit = 16u32;
             let mut i = 2;
             while i < args.len() {
                 match args[i].as_str() {
@@ -50,7 +47,7 @@ pub async fn run_cli(args: &[String], sources: &SourceClient, store: &LibrarySto
                         i += 2;
                     }
                     "--limit" if i + 1 < args.len() => {
-                        limit = args[i + 1].parse().unwrap_or(12);
+                        limit = args[i + 1].parse().unwrap_or(16);
                         i += 2;
                     }
                     _ => i += 1,
@@ -74,15 +71,20 @@ pub async fn run_cli(args: &[String], sources: &SourceClient, store: &LibrarySto
             println!("{}", json!({ "ok": true, "result": res }));
             0
         }
-        "chapters" => {
+        "chapters" | "volumes" => {
             let Some(manga_id) = args.get(1) else {
-                println!("{}", json!({ "ok": false, "error": { "code": "missing_arg", "message": "Usage: folio --cli chapters <mangadex-id> [lang]" } }));
+                println!("{}", json!({ "ok": false, "error": { "code": "missing_arg", "message": "Usage: folio --cli volumes <mangadex-id> [lang]" } }));
                 return 2;
             };
             let lang = args.get(2).map(String::as_str).or(Some("en"));
-            match sources.get_manga_chapters(manga_id, lang, 50).await {
+            match sources.get_manga_chapters(manga_id, lang, 500, true).await {
                 Ok(chapters) => {
-                    println!("{}", json!({ "ok": true, "count": chapters.len(), "chapters": chapters }));
+                    if cmd == "volumes" {
+                        let vols = group_chapters_by_volume(chapters, false);
+                        println!("{}", json!({ "ok": true, "volumeCount": vols.len(), "volumes": vols }));
+                    } else {
+                        println!("{}", json!({ "ok": true, "count": chapters.len(), "chapters": chapters }));
+                    }
                     0
                 }
                 Err(e) => {
@@ -97,7 +99,8 @@ pub async fn run_cli(args: &[String], sources: &SourceClient, store: &LibrarySto
                 json!({
                     "ok": true,
                     "commands": [
-                        { "name": "search", "usage": "folio --cli search <query> [--kind book|manga|paper] [--limit 12]" },
+                        { "name": "search", "usage": "folio --cli search <query> [--kind book|manga|paper] [--limit 16]" },
+                        { "name": "volumes", "usage": "folio --cli volumes <mangadex-id> [lang]" },
                         { "name": "chapters", "usage": "folio --cli chapters <mangadex-id> [lang]" },
                         { "name": "library", "usage": "folio --cli library" },
                         { "name": "sources", "usage": "folio --cli sources" },

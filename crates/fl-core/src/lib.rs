@@ -1,9 +1,10 @@
-//! Core domain types, sorting/deduplication rules, filename sanitization,
-//! reading-progress math, and JSON-Lines CLI envelopes for Folio.
+//! Core domain types, zero-duplicate manga chapter canonicalization, volume grouping,
+//! book reader models, filename sanitization, and sorting rules for Folio.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// High-level media category displayed in the library and discovery filters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -164,6 +165,21 @@ pub struct Chapter {
     pub pages: u32,
     pub published_at: Option<String>,
     pub external_url: Option<String>,
+    #[serde(default)]
+    pub alt_count: u32,
+    #[serde(default)]
+    pub is_external: bool,
+}
+
+/// Chapters grouped cleanly by volume with zero duplicates.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VolumeGroup {
+    pub volume: String,
+    pub label: String,
+    pub chapters: Vec<Chapter>,
+    pub total_pages: u32,
+    pub chapter_range: String,
 }
 
 /// Resolved page URLs for reading or packaging a manga chapter.
@@ -175,6 +191,26 @@ pub struct ChapterPages {
     pub hash: String,
     pub pages: Vec<String>,
     pub data_saver_pages: Vec<String>,
+}
+
+/// A single parsed chapter of an EPUB, HTML, or Plain Text book for the built-in reader.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookChapter {
+    pub title: String,
+    pub paragraphs: Vec<String>,
+}
+
+/// Full readable book payload returned to the built-in reader.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookContent {
+    pub title: String,
+    pub authors: Vec<String>,
+    pub format: BookFormat,
+    pub chapters: Vec<BookChapter>,
+    pub pdf_url: Option<String>,
+    pub source_note: String,
 }
 
 /// Ordering options for discovery and library grids.
@@ -210,7 +246,20 @@ fn default_page() -> u32 {
 }
 
 fn default_limit() -> u32 {
-    24
+    28
+}
+
+/// Progressive batch event emitted as each individual catalog provider responds.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchBatchEvent {
+    pub request_id: String,
+    pub source: SourceId,
+    pub source_name: String,
+    pub items: Vec<CatalogItem>,
+    pub done_count: usize,
+    pub total_sources: usize,
+    pub warning: Option<String>,
 }
 
 /// Aggregated search response from one or more providers.
@@ -265,6 +314,20 @@ pub struct Settings {
     pub reader_rtl: bool,
     pub enabled_sources: Vec<SourceId>,
     pub opds_feeds: Vec<OpdsFeed>,
+    #[serde(default = "default_volume_mode")]
+    pub volume_download_mode: String,
+    #[serde(default = "default_true")]
+    pub organize_subfolders: bool,
+    #[serde(default = "default_true")]
+    pub deduplicate_chapters: bool,
+}
+
+fn default_volume_mode() -> String {
+    "folder".into()
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for Settings {
@@ -280,6 +343,9 @@ impl Default for Settings {
             reader_rtl: true,
             enabled_sources: SourceId::all_builtin().to_vec(),
             opds_feeds: Vec::new(),
+            volume_download_mode: default_volume_mode(),
+            organize_subfolders: true,
+            deduplicate_chapters: true,
         }
     }
 }
@@ -290,6 +356,7 @@ impl Default for Settings {
 pub struct DownloadProgress {
     pub task_id: String,
     pub title: String,
+    pub detail: Option<String>,
     pub bytes_received: u64,
     pub total_bytes: Option<u64>,
     pub percent: f32,
@@ -330,6 +397,178 @@ pub fn sanitize_filename(input: &str) -> String {
     } else {
         final_name.to_string()
     }
+}
+
+/// Normalizes chapter/volume numbers so `"012"`, `"12.0"`, and `"12"` share one canonical key.
+pub fn normalize_number_key(raw: Option<&str>) -> Option<String> {
+    let s = raw?.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if let Ok(val) = s.parse::<f64>()
+        && val.is_finite()
+    {
+        if (val.fract()).abs() < 1e-6 {
+            return Some(format!("{}", val.round() as i64));
+        }
+        let formatted = format!("{val:.4}");
+        let trimmed = formatted.trim_end_matches('0').trim_end_matches('.');
+        return Some(trimmed.to_string());
+    }
+    Some(s.to_lowercase())
+}
+
+/// Parse a numeric sort key for chapter/volume labels (`"12.5"` -> `Some(12.5)`).
+pub fn parse_sort_number(raw: Option<&str>) -> Option<f64> {
+    let s = raw?.trim();
+    if s.is_empty() {
+        return None;
+    }
+    s.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+fn chapter_quality_score(ch: &Chapter) -> (u8, u32, u8, u8, u8, String) {
+    let readable = u8::from(ch.pages > 0 && ch.external_url.is_none());
+    let has_vol = u8::from(ch.volume.as_deref().is_some_and(|v| !v.trim().is_empty()));
+    let has_group = u8::from(ch.scanlation_group.is_some());
+    let has_title = u8::from(ch.title.as_deref().is_some_and(|t| !t.trim().is_empty()));
+    let published = ch.published_at.clone().unwrap_or_default();
+    (readable, ch.pages, has_vol, has_group, has_title, published)
+}
+
+/// Collapses duplicate uploads for the same chapter number (across scanlation groups or
+/// missing volume tags) into one canonical best chapter with zero duplicates.
+pub fn deduplicate_chapters(chapters: Vec<Chapter>) -> Vec<Chapter> {
+    let mut buckets: HashMap<String, Vec<Chapter>> = HashMap::new();
+
+    for mut ch in chapters {
+        ch.is_external = ch.external_url.is_some() && ch.pages == 0;
+        let key = if let Some(num_key) = normalize_number_key(ch.chapter.as_deref()) {
+            format!("{}:ch:{num_key}", ch.language.to_lowercase())
+        } else {
+            // Keep unnumbered oneshots distinct by title/id
+            let vol = normalize_number_key(ch.volume.as_deref()).unwrap_or_else(|| "none".into());
+            let title_key = ch
+                .title
+                .as_deref()
+                .map(|t| t.trim().to_lowercase())
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| ch.id.clone());
+            format!("{}:oneshot:{vol}:{title_key}", ch.language.to_lowercase())
+        };
+        buckets.entry(key).or_default().push(ch);
+    }
+
+    let mut canonical: Vec<Chapter> = buckets
+        .into_values()
+        .filter_map(|mut group| {
+            let total = group.len();
+            // Inherit volume label if the highest-quality copy omitted it but another copy had it.
+            let known_volume = group
+                .iter()
+                .find_map(|c| c.volume.clone().filter(|v| !v.trim().is_empty()));
+            let known_title = group
+                .iter()
+                .find_map(|c| c.title.clone().filter(|t| !t.trim().is_empty()));
+
+            group.sort_by(|a, b| chapter_quality_score(b).cmp(&chapter_quality_score(a)));
+            let mut best = group.into_iter().next()?;
+            if best.volume.as_deref().is_none_or(|v| v.trim().is_empty()) {
+                best.volume = known_volume;
+            }
+            if best.title.as_deref().is_none_or(|t| t.trim().is_empty()) {
+                best.title = known_title;
+            }
+            best.alt_count = total.saturating_sub(1) as u32;
+            Some(best)
+        })
+        .collect();
+
+    canonical.sort_by(compare_chapters_asc);
+    canonical
+}
+
+pub fn compare_chapters_asc(a: &Chapter, b: &Chapter) -> Ordering {
+    match (
+        parse_sort_number(a.chapter.as_deref()),
+        parse_sort_number(b.chapter.as_deref()),
+    ) {
+        (Some(na), Some(nb)) => na.partial_cmp(&nb).unwrap_or(Ordering::Equal),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => a.id.cmp(&b.id),
+    }
+}
+
+/// Groups manga chapters by volume (with optional automatic deduplication).
+/// Inside each volume, chapters are sorted in reading order (`Ch. 1, 2, 3...`).
+pub fn group_chapters_by_volume(chapters: Vec<Chapter>, deduplicate: bool) -> Vec<VolumeGroup> {
+    let list = if deduplicate {
+        deduplicate_chapters(chapters)
+    } else {
+        let mut c = chapters;
+        c.sort_by(compare_chapters_asc);
+        c
+    };
+
+    let mut by_vol: BTreeMap<String, Vec<Chapter>> = BTreeMap::new();
+    for ch in list {
+        let vol_key = normalize_number_key(ch.volume.as_deref())
+            .unwrap_or_else(|| "Unassigned".to_string());
+        by_vol.entry(vol_key).or_default().push(ch);
+    }
+
+    let mut groups: Vec<VolumeGroup> = by_vol
+        .into_iter()
+        .map(|(vol_key, mut chs)| {
+            chs.sort_by(compare_chapters_asc);
+            let total_pages: u32 = chs.iter().map(|c| c.pages).sum();
+            let first = chs
+                .first()
+                .and_then(|c| c.chapter.as_deref())
+                .unwrap_or("Oneshot");
+            let last = chs
+                .last()
+                .and_then(|c| c.chapter.as_deref())
+                .unwrap_or(first);
+            let chapter_range = if first == last {
+                format!("Ch. {first}")
+            } else {
+                format!("Ch. {first} – {last}")
+            };
+            let label = if vol_key == "Unassigned" {
+                "Standalone & Latest".to_string()
+            } else {
+                format!("Volume {vol_key}")
+            };
+            VolumeGroup {
+                volume: vol_key,
+                label,
+                chapters: chs,
+                total_pages,
+                chapter_range,
+            }
+        })
+        .collect();
+
+    // Sort volumes ascending numerically (Volume 1, 2, 3...), with Standalone & Latest at the end
+    groups.sort_by(|a, b| {
+        if a.volume == "Unassigned" && b.volume != "Unassigned" {
+            return Ordering::Greater;
+        }
+        if b.volume == "Unassigned" && a.volume != "Unassigned" {
+            return Ordering::Less;
+        }
+        match (
+            parse_sort_number(Some(&a.volume)),
+            parse_sort_number(Some(&b.volume)),
+        ) {
+            (Some(na), Some(nb)) => na.partial_cmp(&nb).unwrap_or(Ordering::Equal),
+            _ => a.volume.cmp(&b.volume),
+        }
+    });
+
+    groups
 }
 
 /// Human-readable byte size string (e.g., `1.4 MB`).
@@ -424,6 +663,61 @@ mod tests {
             ],
             chapter_count: None,
         }
+    }
+
+    fn make_chapter(
+        id: &str,
+        vol: Option<&str>,
+        ch: Option<&str>,
+        pages: u32,
+        group: Option<&str>,
+        ext: Option<&str>,
+    ) -> Chapter {
+        Chapter {
+            id: id.into(),
+            manga_id: "mangadex:test".into(),
+            source: SourceId::MangaDex,
+            volume: vol.map(str::to_string),
+            chapter: ch.map(str::to_string),
+            title: Some(format!("Chapter {}", ch.unwrap_or("?"))),
+            language: "en".into(),
+            scanlation_group: group.map(str::to_string),
+            pages,
+            published_at: Some("2026-01-01T00:00:00Z".into()),
+            external_url: ext.map(str::to_string),
+            alt_count: 0,
+            is_external: false,
+        }
+    }
+
+    #[test]
+    fn deduplicates_chapters_and_prefers_readable_best_upload() {
+        let raw = vec![
+            // Duplicate external-only 0-page chapter 1
+            make_chapter("c1-ext", Some("1"), Some("01"), 0, Some("Official"), Some("https://ext.example")),
+            // Full readable chapter 1 without volume tag
+            make_chapter("c1-good", None, Some("1"), 24, Some("BestScans"), None),
+            // Short duplicate chapter 1
+            make_chapter("c1-short", Some("1"), Some("1.0"), 12, Some("QuickScans"), None),
+            // Chapter 2
+            make_chapter("c2", Some("1"), Some("2"), 20, Some("BestScans"), None),
+            // Volume 2 Chapter 3
+            make_chapter("c3", Some("2"), Some("3"), 22, Some("BestScans"), None),
+        ];
+
+        let deduped = deduplicate_chapters(raw);
+        assert_eq!(deduped.len(), 3);
+        assert_eq!(deduped[0].id, "c1-good");
+        assert_eq!(deduped[0].volume.as_deref(), Some("1")); // inherited volume!
+        assert_eq!(deduped[0].alt_count, 2);
+
+        let vols = group_chapters_by_volume(deduped, false);
+        assert_eq!(vols.len(), 2);
+        assert_eq!(vols[0].label, "Volume 1");
+        assert_eq!(vols[0].chapters.len(), 2);
+        assert_eq!(vols[0].chapter_range, "Ch. 1 – 2");
+        assert_eq!(vols[1].label, "Volume 2");
+        assert_eq!(vols[1].chapters.len(), 1);
     }
 
     #[test]

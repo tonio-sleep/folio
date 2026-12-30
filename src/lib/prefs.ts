@@ -1,6 +1,5 @@
 /**
- * Pure theme, design, and accent palette rules (matching Lumina's WCAG AA palette).
- * Kept framework-agnostic so `node --test` can verify contrast and helpers directly.
+ * Pure theme, design, accent palette, and cover URL proxy helpers.
  */
 import type { AccentName, DesignStyle, Settings, SourceId, ThemeMode } from "./types";
 
@@ -90,6 +89,9 @@ export const DEFAULT_SETTINGS: Settings = {
   readerRtl: true,
   enabledSources: [...DEFAULT_ENABLED_SOURCES],
   opdsFeeds: [],
+  volumeDownloadMode: "folder",
+  organizeSubfolders: true,
+  deduplicateChapters: true,
 };
 
 export function resolveTheme(mode: ThemeMode, systemPrefersDark: boolean): "dark" | "light" {
@@ -113,6 +115,27 @@ export function applyLook(settings: Settings): void {
   root.style.setProperty("--accent-fill", shades.fill);
   root.style.setProperty("--on-accent", shades.onFill);
   root.style.setProperty("--accent-text", shades.text);
+}
+
+/**
+ * Routes remote cover images through Folio's disk-cached custom URI scheme (`folio-img://`)
+ * inside Tauri desktop, or through Vite's `/api/proxy` in browser preview so MangaDex,
+ * Open Library, Gutenberg, and Archive covers load reliably with zero Referer errors.
+ */
+export function resolveCoverUrl(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl) return null;
+  if (rawUrl.startsWith("data:") || rawUrl.startsWith("/api/proxy") || rawUrl.includes("folio-img")) {
+    return rawUrl;
+  }
+  if (!/^https?:\/\//i.test(rawUrl)) return rawUrl;
+
+  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+    const isWindows = navigator.userAgent.toLowerCase().includes("windows");
+    const base = isWindows ? "http://folio-img.localhost/" : "folio-img://localhost/";
+    return `${base}?url=${encodeURIComponent(rawUrl)}`;
+  }
+
+  return `/api/proxy?url=${encodeURIComponent(rawUrl)}`;
 }
 
 export function formatNumber(n: number | null | undefined): string {

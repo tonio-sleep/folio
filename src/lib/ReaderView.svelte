@@ -1,13 +1,13 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
-  import type { CatalogItem, Chapter, ReaderMode } from "./types";
+  import type { BookContent, CatalogItem, Chapter, ReaderMode } from "./types";
 
   interface Props {
     item: CatalogItem;
     chapter?: Chapter | null;
     chapters?: Chapter[];
     mangaPages: string[];
-    bookText: string;
+    bookContent: BookContent | null;
     loading: boolean;
     readerMode: ReaderMode;
     readerRtl: boolean;
@@ -23,7 +23,7 @@
     chapter = null,
     chapters = [],
     mangaPages,
-    bookText,
+    bookContent,
     loading,
     readerMode,
     readerRtl,
@@ -37,23 +37,42 @@
   let pageIndex = $state(0);
   let zoomPercent = $state(100);
   let showStrip = $state(true);
+  let showToc = $state(false);
+  let bookChapterIdx = $state(0);
   let paperTone = $state<"dark" | "sepia" | "light">("dark");
   let fontSize = $state(17);
   let useSerif = $state(true);
 
   let isManga = $derived(item.kind === "manga");
   let totalPages = $derived(Math.max(mangaPages.length, 1));
-  let paragraphs = $derived(
-    bookText
-      .split(/\n{2,}/)
-      .map((p) => p.trim())
-      .filter(Boolean),
+  let bookChapters = $derived(bookContent?.chapters ?? []);
+  let currentBookChapter = $derived(bookChapters[bookChapterIdx] ?? null);
+  let currentChapterPos = $derived(
+    chapter ? chapters.findIndex((c) => c.id === chapter.id) : -1,
   );
 
   $effect(() => {
-    // Reset to first page whenever chapter changes
     chapter?.id;
     pageIndex = 0;
+  });
+
+  $effect(() => {
+    item.id;
+    bookChapterIdx = 0;
+    showToc = false;
+  });
+
+  // Preload next 3 manga pages in the background for instant zero-lag page turns
+  $effect(() => {
+    if (!isManga || mangaPages.length === 0) return;
+    for (let offset = 1; offset <= 3; offset++) {
+      const nextUrl = mangaPages[pageIndex + offset];
+      if (nextUrl && !nextUrl.startsWith("data:")) {
+        const img = new Image();
+        img.referrerPolicy = "no-referrer";
+        img.src = nextUrl;
+      }
+    }
   });
 
   function goToPage(idx: number) {
@@ -65,12 +84,29 @@
 
   function stepPage(delta: number) {
     const step = readerMode === "double" ? delta * 2 : delta;
-    goToPage(pageIndex + step);
+    const next = pageIndex + step;
+    if (next >= totalPages && currentChapterPos >= 0 && currentChapterPos + 1 < chapters.length) {
+      onSelectChapter(chapters[currentChapterPos + 1]);
+      return;
+    }
+    if (next < 0 && currentChapterPos > 0) {
+      onSelectChapter(chapters[currentChapterPos - 1]);
+      return;
+    }
+    goToPage(next);
+  }
+
+  function selectBookChapter(idx: number) {
+    const clamped = Math.max(0, Math.min(bookChapters.length - 1, idx));
+    bookChapterIdx = clamped;
+    const pct = Math.round(((clamped + 1) / Math.max(bookChapters.length, 1)) * 100);
+    onProgressChange(pct, clamped + 1);
   }
 
   function handleKeydown(e: KeyboardEvent) {
     if (e.key === "Escape") {
-      onClose();
+      if (showToc) showToc = false;
+      else onClose();
     } else if (isManga && readerMode !== "strip") {
       if (e.key === "ArrowRight") stepPage(readerRtl ? -1 : 1);
       else if (e.key === "ArrowLeft") stepPage(readerRtl ? 1 : -1);
@@ -86,26 +122,30 @@
       }
     }
   }
-
-  function handleBookScroll(e: Event) {
-    const el = e.currentTarget as HTMLElement;
-    const max = el.scrollHeight - el.clientHeight;
-    if (max > 0) {
-      const pct = Math.min(100, Math.max(1, Math.round((el.scrollTop / max) * 100)));
-      onProgressChange(pct, Math.max(1, Math.round(pct / 5)));
-    }
-  }
 </script>
 
 <svelte:window onkeydown={handleKeydown} />
 
-<div class="reader-overlay" data-paper={paperTone}>
+<div class="reader-overlay" data-paper={isManga ? "dark" : paperTone}>
   <!-- Floating Lumina-style glass header pills -->
   <header class="reader-top">
-    <button id="reader-back-btn" class="pill-btn glass-pill" onclick={onClose}>
-      <Icon name="back" size={14} />
-      <span>Back</span>
-    </button>
+    <div class="reader-top-left">
+      <button id="reader-back-btn" class="pill-btn glass-pill" onclick={onClose}>
+        <Icon name="back" size={14} />
+        <span>Back</span>
+      </button>
+
+      {#if !isManga && bookChapters.length > 1}
+        <button
+          class="pill-btn glass-pill"
+          onclick={() => (showToc = !showToc)}
+          title="Table of Contents"
+        >
+          <Icon name="list" size={14} />
+          <span>Chapters ({bookChapters.length})</span>
+        </button>
+      {/if}
+    </div>
 
     <div class="title-pill glass-pill">
       <span class="r-title">{item.title}</span>
@@ -122,12 +162,17 @@
             aria-label="Select chapter"
           >
             {#each chapters as c}
-              <option value={c.id}>Ch. {c.chapter ?? "?"}{c.title ? ` — ${c.title}` : ""}</option>
+              <option value={c.id}>
+                {c.volume ? `Vol.${c.volume} ` : ""}Ch. {c.chapter ?? "?"}{c.title ? ` — ${c.title}` : ""}
+              </option>
             {/each}
           </select>
         {:else}
           <span class="r-ch">Ch. {chapter.chapter ?? "1"}</span>
         {/if}
+      {:else if currentBookChapter}
+        <span class="r-sep">·</span>
+        <span class="r-ch">{currentBookChapter.title}</span>
       {/if}
     </div>
 
@@ -135,22 +180,19 @@
       {#if isManga}
         <div class="seg-group glass-pill">
           <button
-            class="seg-btn"
-            class:active={readerMode === "single"}
+            class={["seg-btn", readerMode === "single" && "active"]}
             onclick={() => onChangeMode("single")}
           >
             Single
           </button>
           <button
-            class="seg-btn"
-            class:active={readerMode === "double"}
+            class={["seg-btn", readerMode === "double" && "active"]}
             onclick={() => onChangeMode("double")}
           >
             Double
           </button>
           <button
-            class="seg-btn"
-            class:active={readerMode === "strip"}
+            class={["seg-btn", readerMode === "strip" && "active"]}
             onclick={() => onChangeMode("strip")}
           >
             Strip
@@ -163,25 +205,22 @@
         >
           {readerRtl ? "RTL ←" : "LTR →"}
         </button>
-      {:else}
+      {:else if !bookContent?.pdfUrl}
         <div class="seg-group glass-pill">
           <button
-            class="seg-btn"
-            class:active={paperTone === "dark"}
+            class={["seg-btn", paperTone === "dark" && "active"]}
             onclick={() => (paperTone = "dark")}
           >
             Night
           </button>
           <button
-            class="seg-btn"
-            class:active={paperTone === "sepia"}
+            class={["seg-btn", paperTone === "sepia" && "active"]}
             onclick={() => (paperTone = "sepia")}
           >
             Sepia
           </button>
           <button
-            class="seg-btn"
-            class:active={paperTone === "light"}
+            class={["seg-btn", paperTone === "light" && "active"]}
             onclick={() => (paperTone = "light")}
           >
             Paper
@@ -191,15 +230,43 @@
     </div>
   </header>
 
+  {#if showToc && !isManga && bookChapters.length > 1}
+    <aside class="toc-drawer glass-pop" aria-label="Table of Contents">
+      <div class="toc-head">
+        <strong>Table of Contents</strong>
+        <button class="pill-btn icon-only" onclick={() => (showToc = false)} aria-label="Close TOC">
+          <Icon name="close" size={13} />
+        </button>
+      </div>
+      <div class="toc-list">
+        {#each bookChapters as ch, idx (idx)}
+          <button
+            class={["toc-item", idx === bookChapterIdx && "active"]}
+            onclick={() => {
+              selectBookChapter(idx);
+              showToc = false;
+            }}
+          >
+            <span class="toc-idx">{idx + 1}.</span>
+            <span class="toc-title">{ch.title}</span>
+          </button>
+        {/each}
+      </div>
+    </aside>
+  {/if}
+
   <!-- Main stage -->
-  <main class="reader-stage" onscroll={!isManga ? handleBookScroll : undefined}>
+  <main class="reader-stage">
     {#if loading}
-      <div class="reader-loading">Loading pages…</div>
+      <div class="reader-loading">
+        <div class="reader-spinner"></div>
+        <span>Loading edition…</span>
+      </div>
     {:else if isManga}
       {#if readerMode === "strip"}
         <div class="manga-strip" style="width: min({zoomPercent * 7.8}px, 100%);">
           {#each mangaPages as src, i}
-            <img src={src} alt={`Page ${i + 1}`} loading="lazy" />
+            <img src={src} alt={`Page ${i + 1}`} loading="lazy" referrerpolicy="no-referrer" />
           {/each}
         </div>
       {:else}
@@ -211,20 +278,19 @@
           ></button>
 
           <div
-            class="spread-wrap"
-            class:double={readerMode === "double"}
+            class={["spread-wrap", readerMode === "double" && "double"]}
             style="transform: scale({zoomPercent / 100});"
           >
             {#if readerMode === "double" && pageIndex + 1 < mangaPages.length}
               {#if readerRtl}
-                <img src={mangaPages[pageIndex + 1]} alt={`Page ${pageIndex + 2}`} />
-                <img src={mangaPages[pageIndex]} alt={`Page ${pageIndex + 1}`} />
+                <img src={mangaPages[pageIndex + 1]} alt={`Page ${pageIndex + 2}`} referrerpolicy="no-referrer" />
+                <img src={mangaPages[pageIndex]} alt={`Page ${pageIndex + 1}`} referrerpolicy="no-referrer" />
               {:else}
-                <img src={mangaPages[pageIndex]} alt={`Page ${pageIndex + 1}`} />
-                <img src={mangaPages[pageIndex + 1]} alt={`Page ${pageIndex + 2}`} />
+                <img src={mangaPages[pageIndex]} alt={`Page ${pageIndex + 1}`} referrerpolicy="no-referrer" />
+                <img src={mangaPages[pageIndex + 1]} alt={`Page ${pageIndex + 2}`} referrerpolicy="no-referrer" />
               {/if}
             {:else if mangaPages[pageIndex]}
-              <img src={mangaPages[pageIndex]} alt={`Page ${pageIndex + 1}`} />
+              <img src={mangaPages[pageIndex]} alt={`Page ${pageIndex + 1}`} referrerpolicy="no-referrer" />
             {/if}
           </div>
 
@@ -235,26 +301,30 @@
           ></button>
         </div>
       {/if}
-    {:else}
+    {:else if bookContent?.pdfUrl}
+      <div class="pdf-stage">
+        <iframe title={item.title} src={bookContent.pdfUrl} class="pdf-frame"></iframe>
+      </div>
+    {:else if currentBookChapter}
       <article
-        class="ebook-column"
-        class:serif={useSerif}
+        class={["ebook-column", useSerif && "serif"]}
         style="font-size: {fontSize}px;"
       >
         <header class="ebook-head">
-          <h1>{item.title}</h1>
+          <span class="ebook-source">{bookContent?.sourceNote ?? "Folio Reader"}</span>
+          <h1>{currentBookChapter.title}</h1>
           {#if item.authors.length > 0}
-            <p class="ebook-author">{item.authors.join(", ")}</p>
+            <p class="ebook-author">{item.title} · {item.authors.join(", ")}</p>
           {/if}
         </header>
-        {#each paragraphs as para}
+        {#each currentBookChapter.paragraphs as para}
           <p>{para}</p>
         {/each}
       </article>
     {/if}
   </main>
 
-  <!-- Lumina-style floating glass bottom dock with filmstrip / typography controls -->
+  <!-- Floating glass bottom dock -->
   <footer class="reader-dock-wrap">
     <div class="reader-dock glass-pop">
       {#if isManga}
@@ -262,12 +332,11 @@
           <div class="filmstrip">
             {#each mangaPages as src, i}
               <button
-                class="thumb"
-                class:active={i === pageIndex}
+                class={["thumb", i === pageIndex && "active"]}
                 onclick={() => goToPage(i)}
                 title={`Page ${i + 1}`}
               >
-                <img src={src} alt={`Thumbnail ${i + 1}`} loading="lazy" />
+                <img src={src} alt={`Thumbnail ${i + 1}`} loading="lazy" referrerpolicy="no-referrer" />
               </button>
             {/each}
           </div>
@@ -306,8 +375,7 @@
 
           <div class="dock-group">
             <button
-              class="dock-btn"
-              class:active-icon={showStrip}
+              class={["dock-btn", showStrip && "active-icon"]}
               onclick={() => (showStrip = !showStrip)}
               title="Toggle page filmstrip"
               aria-label="Toggle filmstrip"
@@ -316,8 +384,30 @@
             </button>
           </div>
         </div>
-      {:else}
+      {:else if !bookContent?.pdfUrl}
         <div class="dock-controls">
+          {#if bookChapters.length > 1}
+            <div class="dock-group">
+              <button
+                class="dock-btn"
+                disabled={bookChapterIdx === 0}
+                onclick={() => selectBookChapter(bookChapterIdx - 1)}
+                aria-label="Previous chapter"
+              >
+                <Icon name="chevron-left" size={15} />
+              </button>
+              <span class="page-counter">{bookChapterIdx + 1} / {bookChapters.length}</span>
+              <button
+                class="dock-btn"
+                disabled={bookChapterIdx >= bookChapters.length - 1}
+                onclick={() => selectBookChapter(bookChapterIdx + 1)}
+                aria-label="Next chapter"
+              >
+                <Icon name="chevron-right" size={15} />
+              </button>
+            </div>
+          {/if}
+
           <div class="dock-group">
             <button
               class="dock-btn"
@@ -338,13 +428,27 @@
 
           <div class="dock-group">
             <button
-              class="pill-btn"
+              class="pill-btn glass-pill"
               style="height: 26px; font-size: 11.5px;"
               onclick={() => (useSerif = !useSerif)}
             >
               {useSerif ? "Serif" : "Sans"}
             </button>
           </div>
+        </div>
+      {:else}
+        <div class="dock-controls">
+          <span class="page-counter" style="min-width: auto;">Open-Access PDF View</span>
+          <a
+            class="pill-btn primary"
+            style="height: 26px; font-size: 11.5px; text-decoration: none;"
+            href={bookContent.pdfUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <Icon name="external" size={12} />
+            <span>Open PDF</span>
+          </a>
         </div>
       {/if}
     </div>
@@ -389,8 +493,15 @@
     pointer-events: auto;
   }
 
+  .reader-top-left,
+  .reader-top-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
   .glass-pill {
-    background: rgba(22, 25, 30, 0.78) !important;
+    background: rgba(22, 25, 30, 0.8) !important;
     color: #f0f2f6 !important;
     backdrop-filter: blur(18px) saturate(1.4);
     border: 1px solid rgba(255, 255, 255, 0.14);
@@ -409,10 +520,16 @@
     max-width: 44vw;
   }
 
-  .r-title {
+  .r-title,
+  .r-ch {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .r-ch {
+    color: var(--accent);
+    max-width: 190px;
   }
 
   .r-sep {
@@ -427,7 +544,7 @@
     font-size: 12.5px;
     outline: none;
     cursor: pointer;
-    max-width: 190px;
+    max-width: 210px;
   }
 
   .ch-select option {
@@ -435,10 +552,66 @@
     color: #f0f2f6;
   }
 
-  .reader-top-right {
+  .toc-drawer {
+    position: fixed;
+    top: 56px;
+    left: 16px;
+    bottom: 84px;
+    width: min(300px, calc(100vw - 32px));
+    z-index: 25;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    color: var(--text);
+  }
+
+  .toc-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13.5px;
+  }
+
+  .toc-list {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .toc-item {
     display: flex;
     align-items: center;
     gap: 8px;
+    padding: 7px 10px;
+    border-radius: 8px;
+    text-align: left;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+
+  .toc-item:hover {
+    background: color-mix(in srgb, var(--text) 7%, transparent);
+    color: var(--text);
+  }
+
+  .toc-item.active {
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    color: var(--accent-text);
+    font-weight: 600;
+  }
+
+  .toc-idx {
+    opacity: 0.6;
+    font-size: 11px;
+  }
+
+  .toc-title {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .reader-stage {
@@ -451,7 +624,39 @@
 
   .reader-loading {
     align-self: center;
-    color: var(--muted);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    color: #9ba5b5;
+  }
+
+  .reader-spinner {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    border: 2.5px solid rgba(255, 255, 255, 0.16);
+    border-top-color: var(--accent);
+    animation: spin 700ms linear infinite;
+  }
+
+  @keyframes spin {
+    to { transform: rotate(360deg); }
+  }
+
+  .pdf-stage {
+    width: min(1040px, 100%);
+    height: calc(100vh - 150px);
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 20px 44px rgba(0, 0, 0, 0.5);
+  }
+
+  .pdf-frame {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    background: #ffffff;
   }
 
   .manga-paged {
@@ -516,7 +721,7 @@
 
   .ebook-column {
     width: min(68ch, 100%);
-    line-height: 1.78;
+    line-height: 1.8;
     padding: 16px 0 40px;
   }
 
@@ -525,21 +730,30 @@
   }
 
   .ebook-head {
-    margin-bottom: 28px;
+    margin-bottom: 26px;
     padding-bottom: 16px;
-    border-bottom: 1px solid currentColor;
-    border-bottom-color: color-mix(in srgb, currentColor 14%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  }
+
+  .ebook-source {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    opacity: 0.55;
+    margin-bottom: 6px;
   }
 
   .ebook-head h1 {
-    font-size: 1.7em;
+    font-size: 1.65em;
     line-height: 1.25;
     margin-bottom: 6px;
   }
 
   .ebook-author {
-    opacity: 0.72;
-    font-size: 0.92em;
+    opacity: 0.7;
+    font-size: 0.9em;
   }
 
   .ebook-column p {
@@ -565,7 +779,7 @@
     gap: 8px;
     padding: 8px 14px;
     border-radius: 16px;
-    background: rgba(20, 23, 28, 0.84) !important;
+    background: rgba(20, 23, 28, 0.86) !important;
     color: #f0f2f6;
     border: 1px solid rgba(255, 255, 255, 0.14);
     max-width: min(760px, 100%);
@@ -632,9 +846,14 @@
     font-weight: 600;
   }
 
-  .dock-btn:hover {
+  .dock-btn:hover:not(:disabled) {
     background: rgba(255, 255, 255, 0.12);
     color: #ffffff;
+  }
+
+  .dock-btn:disabled {
+    opacity: 0.32;
+    cursor: default;
   }
 
   .dock-btn.active-icon {

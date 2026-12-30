@@ -1,4 +1,5 @@
-//! Open Library search provider with Internet Archive open-access format links.
+//! Open Library search provider with multi-fallback high-res cover resolution
+//! (`cover_i` -> `cover_edition_key` -> `isbn`) and Internet Archive open-access links.
 
 use fl_core::{BookFormat, CatalogItem, FormatLink, MediaKind, SearchQuery, SourceId};
 use reqwest::Client;
@@ -21,6 +22,7 @@ struct OpenLibraryDoc {
     author_name: Vec<String>,
     first_publish_year: Option<i32>,
     cover_i: Option<u64>,
+    cover_edition_key: Option<String>,
     #[serde(default)]
     ia: Vec<String>,
     #[serde(default)]
@@ -43,7 +45,7 @@ pub async fn search(client: &Client, query: &SearchQuery) -> Result<Vec<CatalogI
     };
 
     let url = format!(
-        "{SEARCH_URL}?q={}&page={}&limit={}&fields=key,title,subtitle,author_name,first_publish_year,cover_i,ia,public_scan_b,language,subject,isbn,ratings_average,edition_count",
+        "{SEARCH_URL}?q={}&page={}&limit={}&fields=key,title,subtitle,author_name,first_publish_year,cover_i,cover_edition_key,ia,public_scan_b,language,subject,isbn,ratings_average,edition_count",
         urlencoding::encode(q),
         query.page.max(1),
         query.limit.clamp(1, 40)
@@ -79,9 +81,28 @@ fn parse_docs(docs: Vec<OpenLibraryDoc>) -> Vec<CatalogItem> {
             let key = doc.key?;
             let title = doc.title?;
             let work_id = key.trim_start_matches("/works/");
+            let first_isbn = doc.isbn.first().cloned();
+
+            // Multi-tier cover resolution with `?default=false` so missing covers cleanly 404
+            // instead of returning a blank 1x1 pixel GIF.
             let cover_url = doc
                 .cover_i
-                .map(|id| format!("https://covers.openlibrary.org/b/id/{id}-L.jpg"));
+                .map(|id| format!("https://covers.openlibrary.org/b/id/{id}-L.jpg?default=false"))
+                .or_else(|| {
+                    doc.cover_edition_key.as_deref().map(|olid| {
+                        format!("https://covers.openlibrary.org/b/olid/{olid}-L.jpg?default=false")
+                    })
+                })
+                .or_else(|| {
+                    first_isbn.as_deref().map(|isbn| {
+                        format!("https://covers.openlibrary.org/b/isbn/{isbn}-L.jpg?default=false")
+                    })
+                })
+                .or_else(|| {
+                    doc.ia
+                        .first()
+                        .map(|ia| format!("https://archive.org/services/img/{ia}"))
+                });
 
             let mut formats = Vec::new();
             if doc.public_scan_b
@@ -141,7 +162,7 @@ fn parse_docs(docs: Vec<OpenLibraryDoc>) -> Vec<CatalogItem> {
                 rating: doc.ratings_average.map(|r| (r * 10.0).round() / 10.0),
                 downloads: doc.edition_count,
                 status: Some(status),
-                isbn: doc.isbn.into_iter().next(),
+                isbn: first_isbn,
                 formats,
                 chapter_count: None,
             })
@@ -177,5 +198,6 @@ mod tests {
         assert_eq!(items[0].id, "openlibrary:OL45804W");
         assert_eq!(items[0].preferred_format().unwrap().format, BookFormat::Epub);
         assert_eq!(items[0].rating, Some(4.3));
+        assert!(items[0].cover_url.as_deref().unwrap().contains("default=false"));
     }
 }

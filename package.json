@@ -1,6 +1,6 @@
 {
   "name": "folio",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Fast, clean book & manga discovery, reader, and library manager",
   "type": "module",
   "private": true,

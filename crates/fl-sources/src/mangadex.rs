@@ -1,9 +1,10 @@
-//! MangaDex official public v5 REST API provider.
+//! MangaDex official public v5 REST API provider with full parallel chapter pagination.
 
 use fl_core::{
     BookFormat, CatalogItem, Chapter, ChapterPages, FormatLink, MediaKind, SearchQuery, SortOrder,
-    SourceId,
+    SourceId, deduplicate_chapters,
 };
+use futures_util::future::join_all;
 use reqwest::Client;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -58,6 +59,8 @@ struct Relationship {
 struct FeedResponse {
     #[serde(default)]
     data: Vec<ChapterData>,
+    #[serde(default)]
+    total: u32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -224,16 +227,48 @@ fn parse_manga_list(list: Vec<MangaData>) -> Vec<CatalogItem> {
         .collect()
 }
 
-pub async fn get_chapters(
+fn convert_chapter(raw_id: &str, ch: ChapterData) -> Chapter {
+    let group = ch
+        .relationships
+        .iter()
+        .find(|r| r.rel_type == "scanlation_group")
+        .and_then(|r| r.attributes.as_ref())
+        .and_then(|a| a.get("name"))
+        .and_then(|n| n.as_str())
+        .map(str::to_string);
+    let pages = ch.attributes.pages.unwrap_or(0);
+    let external_url = ch.attributes.external_url;
+    let is_external = external_url.is_some() && pages == 0;
+
+    Chapter {
+        id: ch.id,
+        manga_id: format!("mangadex:{raw_id}"),
+        source: SourceId::MangaDex,
+        volume: ch.attributes.volume.filter(|v| !v.trim().is_empty()),
+        chapter: ch.attributes.chapter.filter(|c| !c.trim().is_empty()),
+        title: ch.attributes.title.filter(|t| !t.trim().is_empty()),
+        language: ch
+            .attributes
+            .translated_language
+            .unwrap_or_else(|| "en".into()),
+        scanlation_group: group,
+        pages,
+        published_at: ch.attributes.publish_at,
+        external_url,
+        alt_count: 0,
+        is_external,
+    }
+}
+
+async fn fetch_feed_page(
     client: &Client,
-    manga_id: &str,
+    raw_id: &str,
     language: Option<&str>,
-    limit: u32,
-) -> Result<Vec<Chapter>, String> {
-    let raw_id = manga_id.trim_start_matches("mangadex:");
+    offset: u32,
+    page_size: u32,
+) -> Result<FeedResponse, String> {
     let mut url = format!(
-        "{API_BASE}/manga/{raw_id}/feed?limit={}&includes[]=scanlation_group&order[volume]=desc&order[chapter]=desc&contentRating[]=safe&contentRating[]=suggestive",
-        limit.clamp(1, 100)
+        "{API_BASE}/manga/{raw_id}/feed?limit={page_size}&offset={offset}&includes[]=scanlation_group&order[volume]=asc&order[chapter]=asc&contentRating[]=safe&contentRating[]=suggestive"
     );
     if let Some(lang) = language
         && !lang.is_empty()
@@ -253,42 +288,57 @@ pub async fn get_chapters(
         return Err(format!("MangaDex feed returned HTTP {}", resp.status()));
     }
 
-    let payload: FeedResponse = resp
-        .json()
+    resp.json::<FeedResponse>()
         .await
-        .map_err(|e| format!("MangaDex feed decode failed: {e}"))?;
+        .map_err(|e| format!("MangaDex feed decode failed: {e}"))
+}
 
-    Ok(payload
+/// Fetches all chapters of a manga across paginated MangaDex feed pages (up to 600 raw entries),
+/// then optionally deduplicates scanlation groups so every volume has zero duplicate chapters.
+pub async fn get_chapters(
+    client: &Client,
+    manga_id: &str,
+    language: Option<&str>,
+    max_entries: u32,
+    deduplicate: bool,
+) -> Result<Vec<Chapter>, String> {
+    let raw_id = manga_id.trim_start_matches("mangadex:");
+    let page_size = 100u32;
+    let first = fetch_feed_page(client, raw_id, language, 0, page_size).await?;
+
+    let cap = max_entries.clamp(100, 600);
+    let total_to_fetch = first.total.min(cap);
+    let mut all_chapters: Vec<Chapter> = first
         .data
         .into_iter()
-        .map(|ch| {
-            let group = ch
-                .relationships
-                .iter()
-                .find(|r| r.rel_type == "scanlation_group")
-                .and_then(|r| r.attributes.as_ref())
-                .and_then(|a| a.get("name"))
-                .and_then(|n| n.as_str())
-                .map(str::to_string);
+        .map(|c| convert_chapter(raw_id, c))
+        .collect();
 
-            Chapter {
-                id: ch.id,
-                manga_id: format!("mangadex:{raw_id}"),
-                source: SourceId::MangaDex,
-                volume: ch.attributes.volume,
-                chapter: ch.attributes.chapter,
-                title: ch.attributes.title.filter(|t| !t.trim().is_empty()),
-                language: ch
-                    .attributes
-                    .translated_language
-                    .unwrap_or_else(|| "en".into()),
-                scanlation_group: group,
-                pages: ch.attributes.pages.unwrap_or(0),
-                published_at: ch.attributes.publish_at,
-                external_url: ch.attributes.external_url,
+    if total_to_fetch > page_size {
+        let mut offsets = Vec::new();
+        let mut off = page_size;
+        while off < total_to_fetch {
+            offsets.push(off);
+            off += page_size;
+        }
+        let futs = offsets.into_iter().map(|o| {
+            let c = client.clone();
+            let id = raw_id.to_string();
+            let l = language.map(str::to_string);
+            async move { fetch_feed_page(&c, &id, l.as_deref(), o, page_size).await }
+        });
+        for res in join_all(futs).await {
+            if let Ok(page) = res {
+                all_chapters.extend(page.data.into_iter().map(|c| convert_chapter(raw_id, c)));
             }
-        })
-        .collect())
+        }
+    }
+
+    if deduplicate {
+        Ok(deduplicate_chapters(all_chapters))
+    } else {
+        Ok(all_chapters)
+    }
 }
 
 pub async fn get_chapter_pages(client: &Client, chapter_id: &str) -> Result<ChapterPages, String> {

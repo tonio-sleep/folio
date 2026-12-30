@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import TopBar from "./lib/TopBar.svelte";
   import Gallery from "./lib/Gallery.svelte";
   import DetailView from "./lib/DetailView.svelte";
@@ -8,20 +8,25 @@
   import DownloadsDrawer from "./lib/DownloadsDrawer.svelte";
   import ShortcutsModal from "./lib/ShortcutsModal.svelte";
   import {
-    fetchBookText,
+    downloadVolume,
     fetchChapterPages,
-    fetchMangaChapters,
+    fetchMangaVolumes,
+    loadBookContent,
     loadLibrary,
     loadSettings,
+    openPathInExplorer,
     persistSettings,
+    pickDownloadFolder,
     removeLibraryItem,
     saveReadingProgress,
-    searchCatalog,
+    searchCatalogStreaming,
+    subscribeDownloadProgress,
     toggleFavoriteEntry,
     triggerDownload,
   } from "./lib/backend";
   import { applyLook, DEFAULT_SETTINGS } from "./lib/prefs";
   import type {
+    BookContent,
     BookFormat,
     CatalogItem,
     Chapter,
@@ -32,6 +37,7 @@
     Settings,
     SortOrder,
     SourceId,
+    VolumeGroup,
   } from "./lib/types";
 
   let settings = $state<Settings>({ ...DEFAULT_SETTINGS });
@@ -46,15 +52,16 @@
   let catalogItems = $state<CatalogItem[]>([]);
   let libraryEntries = $state<LibraryEntry[]>([]);
   let isSearching = $state(false);
+  let searchProgressText = $state("");
 
   let selectedItem = $state<CatalogItem | null>(null);
-  let chapters = $state<Chapter[]>([]);
-  let chaptersLoading = $state(false);
+  let volumes = $state<VolumeGroup[]>([]);
+  let volumesLoading = $state(false);
 
   let readerItem = $state<CatalogItem | null>(null);
   let readerChapter = $state<Chapter | null>(null);
   let readerPages = $state<string[]>([]);
-  let readerBookText = $state("");
+  let readerBookContent = $state<BookContent | null>(null);
   let readerLoading = $state(false);
 
   let downloads = $state<DownloadTask[]>([]);
@@ -66,10 +73,14 @@
 
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
+  let activeSearchSeq = 0;
+  let activeAbort: AbortController | null = null;
+  let unlistenProgress: (() => void) | null = null;
 
   let libraryMap = $derived(new Map(libraryEntries.map((e) => [e.item.id, e])));
   let favoritesCount = $derived(libraryEntries.filter((e) => e.favorite).length);
   let activeDownloadsCount = $derived(downloads.filter((d) => d.status === "downloading").length);
+  let flatMangaChapters = $derived(volumes.flatMap((v) => v.chapters));
 
   let visibleItems = $derived.by(() => {
     if (activeView === "discover") return catalogItems;
@@ -93,26 +104,65 @@
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       toastMessage = null;
-    }, 3200);
+    }, 3400);
   }
 
   async function runSearch() {
+    activeAbort?.abort();
+    const controller = new AbortController();
+    activeAbort = controller;
+    const seq = ++activeSearchSeq;
+    const reqId = `req-${seq}`;
+
     isSearching = true;
+    searchProgressText = searchQuery.trim() ? "Searching open catalogs…" : "";
+    if (searchQuery.trim()) {
+      catalogItems = [];
+    }
+
+    const seen = new Set<string>();
+    const streamed: CatalogItem[] = [];
+
     try {
-      const res = await searchCatalog({
-        q: searchQuery,
-        kind: selectedKind,
-        sources: selectedSource ? [selectedSource] : [],
-        sort: sortOrder,
-        language: null,
-        page: 1,
-        limit: 28,
-      });
-      catalogItems = res.items;
+      const res = await searchCatalogStreaming(
+        {
+          q: searchQuery,
+          kind: selectedKind,
+          sources: selectedSource ? [selectedSource] : [],
+          sort: sortOrder,
+          language: null,
+          page: 1,
+          limit: 32,
+        },
+        reqId,
+        (batch) => {
+          if (seq !== activeSearchSeq) return;
+          for (const item of batch.items) {
+            if (!seen.has(item.id)) {
+              seen.add(item.id);
+              streamed.push(item);
+            }
+          }
+          if (streamed.length > 0) {
+            catalogItems = [...streamed];
+          }
+          searchProgressText = `${batch.sourceName} ✓ (${batch.doneCount}/${batch.totalSources})`;
+        },
+        controller.signal,
+      );
+
+      if (seq === activeSearchSeq) {
+        catalogItems = res.items;
+      }
     } catch (err) {
-      showToast(`Search failed: ${String(err)}`);
+      if (seq === activeSearchSeq && !controller.signal.aborted) {
+        showToast(`Search failed: ${String(err)}`);
+      }
     } finally {
-      isSearching = false;
+      if (seq === activeSearchSeq) {
+        isSearching = false;
+        searchProgressText = "";
+      }
     }
   }
 
@@ -120,31 +170,29 @@
     searchQuery = val;
     if (activeView !== "discover") return;
     if (searchTimer) clearTimeout(searchTimer);
-    searchTimer = setTimeout(runSearch, 260);
+    searchTimer = setTimeout(runSearch, 220);
   }
 
   async function openDetail(item: CatalogItem) {
     selectedItem = item;
-    chapters = [];
+    volumes = [];
     if (item.kind === "manga") {
-      chaptersLoading = true;
+      volumesLoading = true;
       try {
-        chapters = await fetchMangaChapters(item, settings.mangaLang);
+        volumes = await fetchMangaVolumes(item, settings.mangaLang, settings.deduplicateChapters);
       } finally {
-        chaptersLoading = false;
+        volumesLoading = false;
       }
     }
   }
 
-  async function reloadChaptersForLang(lang: string) {
-    await updateSettings({ ...settings, mangaLang: lang });
-    if (selectedItem && selectedItem.kind === "manga") {
-      chaptersLoading = true;
-      try {
-        chapters = await fetchMangaChapters(selectedItem, lang);
-      } finally {
-        chaptersLoading = false;
-      }
+  async function reloadVolumes(lang = settings.mangaLang, dedup = settings.deduplicateChapters) {
+    if (!selectedItem || selectedItem.kind !== "manga") return;
+    volumesLoading = true;
+    try {
+      volumes = await fetchMangaVolumes(selectedItem, lang, dedup);
+    } finally {
+      volumesLoading = false;
     }
   }
 
@@ -152,10 +200,17 @@
     readerItem = item;
     readerChapter = null;
     readerPages = [];
+    readerBookContent = null;
     readerLoading = true;
     try {
-      readerBookText = await fetchBookText(item);
-      libraryEntries = await saveReadingProgress(item, Math.max(libraryMap.get(item.id)?.progressPercent ?? 0, 5), null, 1);
+      const localPath = libraryMap.get(item.id)?.localPath ?? null;
+      readerBookContent = await loadBookContent(item, localPath);
+      libraryEntries = await saveReadingProgress(
+        item,
+        Math.max(libraryMap.get(item.id)?.progressPercent ?? 0, 5),
+        null,
+        1,
+      );
     } finally {
       readerLoading = false;
     }
@@ -164,11 +219,16 @@
   async function openMangaChapter(item: CatalogItem, ch: Chapter) {
     readerItem = item;
     readerChapter = ch;
-    readerBookText = "";
+    readerBookContent = null;
     readerLoading = true;
     try {
       readerPages = await fetchChapterPages(item, ch, settings.dataSaver);
-      libraryEntries = await saveReadingProgress(item, Math.max(libraryMap.get(item.id)?.progressPercent ?? 0, 10), ch.id, 1);
+      libraryEntries = await saveReadingProgress(
+        item,
+        Math.max(libraryMap.get(item.id)?.progressPercent ?? 0, 10),
+        ch.id,
+        1,
+      );
     } finally {
       readerLoading = false;
     }
@@ -178,34 +238,53 @@
     e.stopPropagation();
     if (item.kind === "manga") {
       await openDetail(item);
-      if (chapters.length > 0) {
-        await openMangaChapter(item, chapters[chapters.length - 1]);
+      if (flatMangaChapters.length > 0) {
+        await openMangaChapter(item, flatMangaChapters[0]);
       }
     } else {
       await openBookReader(item);
     }
   }
 
-  async function handleDownloadFormat(item: CatalogItem, format: BookFormat, url: string, chapter?: Chapter) {
-    const taskId = `${item.id}:${format}:${chapter?.id ?? Date.now()}`;
+  async function handleDownloadFormat(
+    item: CatalogItem,
+    format: BookFormat,
+    url: string,
+    chapter?: Chapter,
+  ) {
+    const taskId = chapter ? `cbz:${chapter.id}` : `${item.id}:${format}`;
     const title = chapter ? `${item.title} — Ch. ${chapter.chapter ?? "?"}` : item.title;
     const task: DownloadTask = {
       id: taskId,
       itemId: item.id,
       title,
+      detail: "Starting download…",
       format,
-      percent: 25,
+      percent: 12,
       bytesReceived: 0,
       status: "downloading",
     };
-    downloads = [task, ...downloads];
+    downloads = [task, ...downloads.filter((d) => d.id !== taskId)];
     showToast(`Downloading ${title} (${format.toUpperCase()})…`);
 
     try {
-      const outcome = await triggerDownload(item, format, url, chapter, settings.dataSaver);
+      const outcome = await triggerDownload(
+        item,
+        format,
+        url,
+        chapter,
+        settings.dataSaver,
+        settings.downloadDir,
+      );
       downloads = downloads.map((d) =>
         d.id === taskId
-          ? { ...d, percent: 100, status: "completed", localPath: outcome.localPath }
+          ? {
+              ...d,
+              percent: 100,
+              status: "completed",
+              localPath: outcome.localPath,
+              detail: `Saved to ${outcome.localPath}`,
+            }
           : d,
       );
       libraryEntries = await loadLibrary();
@@ -218,6 +297,61 @@
     }
   }
 
+  async function handleDownloadVolume(item: CatalogItem, vol: VolumeGroup) {
+    const cleanVol = vol.label.replace(/[<>:"/\\|?*]+/g, "").trim();
+    const taskId = `vol:${item.id}:${cleanVol}`;
+    const title = `${item.title} — ${vol.label}`;
+    const task: DownloadTask = {
+      id: taskId,
+      itemId: item.id,
+      title,
+      detail: `0 / ${vol.chapters.length} unique chapters…`,
+      format: "cbz",
+      percent: 8,
+      bytesReceived: 0,
+      status: "downloading",
+    };
+    downloads = [task, ...downloads.filter((d) => d.id !== taskId)];
+    showToast(`Downloading ${vol.label} (${vol.chapters.length} unique chapters)…`);
+
+    try {
+      const out = await downloadVolume(
+        item,
+        vol,
+        settings.dataSaver,
+        settings.volumeDownloadMode,
+        settings.downloadDir,
+      );
+      const summary = `${out.chaptersDownloaded} chapters saved${out.chaptersSkipped > 0 ? `, ${out.chaptersSkipped} already present` : ""}`;
+      downloads = downloads.map((d) =>
+        d.id === taskId
+          ? {
+              ...d,
+              percent: 100,
+              status: "completed",
+              localPath: out.outputPath,
+              detail: summary,
+            }
+          : d,
+      );
+      libraryEntries = await loadLibrary();
+      showToast(`${vol.label} complete: ${summary}`);
+    } catch (err) {
+      downloads = downloads.map((d) =>
+        d.id === taskId ? { ...d, status: "failed", error: String(err) } : d,
+      );
+      showToast(`Volume download failed: ${String(err)}`);
+    }
+  }
+
+  async function handleDownloadAllVolumes(item: CatalogItem) {
+    if (volumes.length === 0) return;
+    showDownloads = true;
+    for (const vol of volumes) {
+      await handleDownloadVolume(item, vol);
+    }
+  }
+
   async function handleQuickDownload(item: CatalogItem, e: MouseEvent) {
     e.stopPropagation();
     if (item.kind === "manga") {
@@ -227,6 +361,22 @@
     const preferred = item.formats.find((f) => f.format !== "web") ?? item.formats[0];
     if (preferred) {
       await handleDownloadFormat(item, preferred.format, preferred.url);
+    }
+  }
+
+  async function handlePickFolder() {
+    const chosen = await pickDownloadFolder(settings.downloadDir);
+    if (chosen) {
+      await updateSettings({ ...settings, downloadDir: chosen });
+      showToast(`Download folder set to ${chosen}`);
+    }
+  }
+
+  async function handleOpenFolder(path?: string | null) {
+    try {
+      await openPathInExplorer(path ?? settings.downloadDir);
+    } catch (err) {
+      showToast(`Could not open folder: ${String(err)}`);
     }
   }
 
@@ -280,7 +430,26 @@
     settings = await loadSettings();
     applyLook(settings);
     libraryEntries = await loadLibrary();
+    unlistenProgress = await subscribeDownloadProgress((p) => {
+      downloads = downloads.map((d) =>
+        d.id === p.taskId
+          ? {
+              ...d,
+              percent: p.percent,
+              bytesReceived: p.bytesReceived,
+              totalBytes: p.totalBytes,
+              detail: p.detail ?? d.detail,
+              status: p.status === "completed" ? "completed" : "downloading",
+            }
+          : d,
+      );
+    });
     await runSearch();
+  });
+
+  onDestroy(() => {
+    unlistenProgress?.();
+    activeAbort?.abort();
   });
 </script>
 
@@ -313,9 +482,13 @@
     <DetailView
       item={selectedItem}
       libraryEntry={libraryMap.get(selectedItem.id)}
-      {chapters}
-      {chaptersLoading}
+      {volumes}
+      {volumesLoading}
       mangaLang={settings.mangaLang}
+      deduplicateChapters={settings.deduplicateChapters}
+      volumeDownloadMode={settings.volumeDownloadMode}
+      downloadDir={settings.downloadDir}
+      {downloads}
       onBack={() => (selectedItem = null)}
       onToggleFavorite={() => selectedItem && handleToggleFavorite(selectedItem)}
       onDownloadFormat={(format, url) => selectedItem && handleDownloadFormat(selectedItem, format, url)}
@@ -324,7 +497,19 @@
       onDownloadChapterCbz={(ch) =>
         selectedItem &&
         handleDownloadFormat(selectedItem, "cbz", selectedItem.sourceUrl ?? "", ch)}
-      onChangeMangaLang={reloadChaptersForLang}
+      onDownloadVolume={(vol) => selectedItem && handleDownloadVolume(selectedItem, vol)}
+      onDownloadAllVolumes={() => selectedItem && handleDownloadAllVolumes(selectedItem)}
+      onChangeMangaLang={async (lang) => {
+        await updateSettings({ ...settings, mangaLang: lang });
+        await reloadVolumes(lang, settings.deduplicateChapters);
+      }}
+      onToggleDeduplicate={async () => {
+        const next = !settings.deduplicateChapters;
+        await updateSettings({ ...settings, deduplicateChapters: next });
+        await reloadVolumes(settings.mangaLang, next);
+      }}
+      onPickFolder={handlePickFolder}
+      onOpenFolder={handleOpenFolder}
       onRemoveFromLibrary={async () => {
         if (!selectedItem) return;
         libraryEntries = await removeLibraryItem(selectedItem.id, false);
@@ -343,6 +528,8 @@
       {cardScale}
       {isSearching}
       {searchQuery}
+      {searchProgressText}
+      downloadDir={settings.downloadDir}
       onSelectKind={(k) => {
         selectedKind = k;
         if (activeView === "discover") runSearch();
@@ -364,6 +551,7 @@
       onToggleFavoritesView={() => {
         activeView = activeView === "favorites" ? "discover" : "favorites";
       }}
+      onPickFolder={handlePickFolder}
     />
   {/if}
 
@@ -371,9 +559,9 @@
     <ReaderView
       item={readerItem}
       chapter={readerChapter}
-      {chapters}
+      chapters={flatMangaChapters}
       mangaPages={readerPages}
-      bookText={readerBookText}
+      bookContent={readerBookContent}
       loading={readerLoading}
       readerMode={settings.readerMode}
       readerRtl={settings.readerRtl}
@@ -392,6 +580,8 @@
     <SettingsSheet
       {settings}
       onUpdate={updateSettings}
+      onPickFolder={handlePickFolder}
+      onOpenFolder={() => handleOpenFolder(settings.downloadDir)}
       onClose={() => (showSettings = false)}
     />
   {/if}
@@ -399,6 +589,9 @@
   {#if showDownloads}
     <DownloadsDrawer
       tasks={downloads}
+      downloadDir={settings.downloadDir}
+      onPickFolder={handlePickFolder}
+      onOpenFolder={handleOpenFolder}
       onClearCompleted={() => (downloads = downloads.filter((d) => d.status !== "completed"))}
       onClose={() => (showDownloads = false)}
     />

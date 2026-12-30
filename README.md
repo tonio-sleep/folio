@@ -24,11 +24,11 @@ Built with Rust, Tauri 2, and Svelte 5, following a quiet, keyboard-first design
 
 ## Highlights
 
-- **Unified federated lookup** (`/`): query Project Gutenberg, Open Library, Internet Archive, Standard Ebooks, arXiv, MangaDex, and your own custom OPDS catalogs concurrently with instant filtering and sorting.
-- **MangaDex browser & chapter saver**: browse manga metadata, tags, and multilingual chapter feeds (`EN`, `JA`, `ES`, `FR`, `ALL`), read directly in the built-in viewer, or package chapters into standard `.cbz` archives.
-- **One-click format downloads**: stream `EPUB`, `PDF`, `Kindle`, `HTML`, `Plain Text`, and `CBZ` files to your local library with live progress tracking and SHA-256 verification.
-- **Built-in distraction-free reader**: floating glass controls with a page filmstrip dock, Single / Double / Long Strip (Webtoon) manga modes, RTL / LTR page turns, zoom, and Night / Sepia / Paper typography for ebooks.
-- **Custom OPDS 1.2 support**: connect self-hosted libraries like Calibre, Kavita, or Komga—or any public Atom OPDS feed—straight from Settings.
+- **Fast progressive federated lookup** (`/`): queries Project Gutenberg, Open Library, Internet Archive, Standard Ebooks, arXiv, MangaDex, and custom OPDS catalogs concurrently with 5-minute TTL caching, live streaming batches, and shimmer loading states.
+- **Disk-cached high-res covers**: routes all book and manga cover artwork through a native disk-cached `folio-img://` proxy with zero-Referer MangaDex support and automatic Open Library multi-tier fallback (`cover_i` → `olid` → `ISBN`).
+- **Zero-duplicate MangaDex volumes & fast downloads**: full paginated chapter feeds grouped cleanly by volume, automatic canonical deduplication across scanlation groups and 0-page external links, 6-way concurrent page downloads, and one-click **Download Volume** (per-chapter `.cbz` folder or merged single-volume `.cbz`) plus **Download All Volumes**.
+- **Native folder picker & clean library organization**: choose any download folder directly from Settings, the title sheet, or the status bar (`Books/`, `Papers/`, `Manga/<Series>/Volume X/`), and open saved items straight in Windows Explorer.
+- **Real built-in EPUB, PDF & Manga reader**: parses real local or streamed EPUB/HTML/TXT books with a navigable Table of Contents, displays open-access PDFs inline, and reads manga with background 3-page preloading, Single / Double / Long Strip modes, RTL / LTR page turns, and a Lumina-style floating filmstrip dock.
 - **Two designs**, Glass and Neumorphic, each in System, Dark, or Light theme, with ten WCAG AA contrast-checked accent colors.
 - **A command line** for scripts and AI agents (`--cli`, JSON Lines output).
 

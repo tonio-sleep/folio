@@ -21,13 +21,20 @@ function folioProxyPlugin() {
             return;
           }
           const upstream = await fetch(target, {
+            redirect: "follow",
             headers: {
-              "User-Agent": "Folio/1.0.0 (+https://github.com/tonio-sleep/folio)",
+              "User-Agent": "Folio/2.0.0 (+https://github.com/tonio-sleep/folio)",
               Accept: req.headers.accept || "*/*",
             },
           });
+          const ct = upstream.headers.get("content-type") || "";
+          const buf = Buffer.from(await upstream.arrayBuffer());
+          if (ct.startsWith("image/") && buf.length < 256) {
+            res.statusCode = 404;
+            res.end();
+            return;
+          }
           res.statusCode = upstream.status;
-          const ct = upstream.headers.get("content-type");
           if (ct) res.setHeader("Content-Type", ct);
           const dlName = parsed.searchParams.get("download");
           if (dlName) {
@@ -36,7 +43,6 @@ function folioProxyPlugin() {
               `attachment; filename="${dlName.replace(/"/g, "")}"`,
             );
           }
-          const buf = Buffer.from(await upstream.arrayBuffer());
           res.end(buf);
         } catch (err) {
           res.statusCode = 502;

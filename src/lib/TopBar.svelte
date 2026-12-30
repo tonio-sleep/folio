@@ -68,16 +68,14 @@
     <nav class="seg-group nav-seg" aria-label="Primary views">
       <button
         id="nav-discover"
-        class="seg-btn"
-        class:active={activeView === "discover"}
+        class={["seg-btn", activeView === "discover" && "active"]}
         onclick={() => onViewChange("discover")}
       >
         Discover
       </button>
       <button
         id="nav-library"
-        class="seg-btn"
-        class:active={activeView === "library"}
+        class={["seg-btn", activeView === "library" && "active"]}
         onclick={() => onViewChange("library")}
       >
         Library
@@ -87,8 +85,7 @@
       </button>
       <button
         id="nav-favorites"
-        class="seg-btn"
-        class:active={activeView === "favorites"}
+        class={["seg-btn", activeView === "favorites" && "active"]}
         onclick={() => onViewChange("favorites")}
       >
         Favorites
@@ -100,8 +97,8 @@
   </div>
 
   <div class="topbar-center">
-    <div class="search-pill inset-field">
-      <span class="search-icon" class:spinning={isSearching}>
+    <div class={["search-pill", "inset-field", isSearching && "searching"]}>
+      <span class={["search-icon", isSearching && "spinning"]}>
         <Icon name="search" size={14} />
       </span>
       <input
@@ -114,6 +111,9 @@
         onkeydown={handleKeydown}
         aria-label="Search books, manga, authors, or papers"
       />
+      {#if isSearching}
+        <span class="search-spinner" aria-label="Searching"></span>
+      {/if}
       {#if searchQuery}
         <button
           class="clear-btn"
@@ -239,6 +239,13 @@
     width: 100%;
     height: 34px;
     padding: 0 10px 0 12px;
+    transition: box-shadow 180ms ease;
+  }
+
+  .search-pill.searching {
+    box-shadow:
+      var(--inset-sm),
+      0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
   }
 
   .search-icon {
@@ -249,12 +256,20 @@
 
   .search-icon.spinning {
     color: var(--accent-text);
-    animation: pulse 900ms ease-in-out infinite;
   }
 
-  @keyframes pulse {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.4; }
+  .search-spinner {
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    border: 2px solid color-mix(in srgb, var(--accent) 28%, transparent);
+    border-top-color: var(--accent);
+    animation: spin 650ms linear infinite;
+    flex-shrink: 0;
+  }
+
+  @keyframes spin {
+    to { transform: rotate(360deg); }
   }
 
   .search-pill input {

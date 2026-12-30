@@ -21,7 +21,9 @@ dirs = "6"
 fl-core = { path = "../crates/fl-core" }
 fl-library = { path = "../crates/fl-library" }
 fl-sources = { path = "../crates/fl-sources" }
+rfd = "0.15"
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = [] }
 tokio.workspace = true
+urlencoding.workspace = true

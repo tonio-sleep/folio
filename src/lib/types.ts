@@ -28,6 +28,7 @@ export type AccentName =
   | "yellow";
 
 export type ReaderMode = "single" | "double" | "strip";
+export type VolumeDownloadMode = "folder" | "single-cbz";
 
 export interface FormatLink {
   format: BookFormat;
@@ -70,6 +71,16 @@ export interface Chapter {
   pages: number;
   publishedAt?: string | null;
   externalUrl?: string | null;
+  altCount?: number;
+  isExternal?: boolean;
+}
+
+export interface VolumeGroup {
+  volume: string;
+  label: string;
+  chapters: Chapter[];
+  totalPages: number;
+  chapterRange: string;
 }
 
 export interface ChapterPages {
@@ -80,6 +91,20 @@ export interface ChapterPages {
   dataSaverPages: string[];
 }
 
+export interface BookChapter {
+  title: string;
+  paragraphs: string[];
+}
+
+export interface BookContent {
+  title: string;
+  authors: string[];
+  format: BookFormat;
+  chapters: BookChapter[];
+  pdfUrl?: string | null;
+  sourceNote: string;
+}
+
 export interface SearchQuery {
   q: string;
   kind?: MediaKind | null;
@@ -88,6 +113,16 @@ export interface SearchQuery {
   language?: string | null;
   page: number;
   limit: number;
+}
+
+export interface SearchBatchEvent {
+  requestId: string;
+  source: SourceId;
+  sourceName: string;
+  items: CatalogItem[];
+  doneCount: number;
+  totalSources: number;
+  warning?: string | null;
 }
 
 export interface SearchResult {
@@ -130,12 +165,16 @@ export interface Settings {
   readerRtl: boolean;
   enabledSources: SourceId[];
   opdsFeeds: OpdsFeed[];
+  volumeDownloadMode: VolumeDownloadMode;
+  organizeSubfolders: boolean;
+  deduplicateChapters: boolean;
 }
 
 export interface DownloadTask {
   id: string;
   itemId: string;
   title: string;
+  detail?: string;
   format: BookFormat;
   percent: number;
   bytesReceived: number;
@@ -143,6 +182,23 @@ export interface DownloadTask {
   status: "downloading" | "completed" | "failed";
   localPath?: string;
   error?: string;
+}
+
+export interface DownloadProgressPayload {
+  taskId: string;
+  title: string;
+  detail?: string | null;
+  bytesReceived: number;
+  totalBytes?: number | null;
+  percent: number;
+  status: string;
+}
+
+export interface VolumeDownloadOutcome {
+  outputPath: string;
+  chaptersDownloaded: number;
+  chaptersSkipped: number;
+  totalBytes: number;
 }
 
 export interface SourceMeta {
@@ -187,7 +243,7 @@ export const SOURCES_META: readonly SourceMeta[] = [
     name: "MangaDex",
     shortName: "MangaDex",
     kind: "manga",
-    description: "Official public MangaDex v5 catalog, chapter feeds, built-in reader, and CBZ saver.",
+    description: "Official public MangaDex v5 catalog, paginated volumes, reader, and zero-duplicate CBZ saver.",
   },
   {
     id: "arxiv",

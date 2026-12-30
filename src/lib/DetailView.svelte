@@ -1,47 +1,109 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
   import { generateCoverDataUri } from "./coverArt";
-  import { formatNumber, sourceLabel } from "./prefs";
-  import type { BookFormat, CatalogItem, Chapter, LibraryEntry } from "./types";
+  import { formatNumber, resolveCoverUrl, sourceLabel } from "./prefs";
+  import type {
+    BookFormat,
+    CatalogItem,
+    Chapter,
+    DownloadTask,
+    LibraryEntry,
+    VolumeDownloadMode,
+    VolumeGroup,
+  } from "./types";
 
   interface Props {
     item: CatalogItem;
     libraryEntry?: LibraryEntry;
-    chapters: Chapter[];
-    chaptersLoading: boolean;
+    volumes: VolumeGroup[];
+    volumesLoading: boolean;
     mangaLang: string;
+    deduplicateChapters: boolean;
+    volumeDownloadMode: VolumeDownloadMode;
+    downloadDir: string;
+    downloads: DownloadTask[];
     onBack: () => void;
     onToggleFavorite: () => void;
     onDownloadFormat: (format: BookFormat, url: string) => void;
     onReadBook: () => void;
     onReadChapter: (chapter: Chapter) => void;
     onDownloadChapterCbz: (chapter: Chapter) => void;
+    onDownloadVolume: (volume: VolumeGroup) => void;
+    onDownloadAllVolumes: () => void;
     onChangeMangaLang: (lang: string) => void;
+    onToggleDeduplicate: () => void;
+    onPickFolder: () => void;
+    onOpenFolder: (path?: string | null) => void;
     onRemoveFromLibrary?: () => void;
   }
 
   let {
     item,
     libraryEntry,
-    chapters,
-    chaptersLoading,
+    volumes,
+    volumesLoading,
     mangaLang,
+    deduplicateChapters,
+    volumeDownloadMode,
+    downloadDir,
+    downloads,
     onBack,
     onToggleFavorite,
     onDownloadFormat,
     onReadBook,
     onReadChapter,
     onDownloadChapterCbz,
+    onDownloadVolume,
+    onDownloadAllVolumes,
     onChangeMangaLang,
+    onToggleDeduplicate,
+    onPickFolder,
+    onOpenFolder,
     onRemoveFromLibrary,
   }: Props = $props();
 
   let imgFailed = $state(false);
-  let coverSrc = $derived(
-    item.coverUrl && !imgFailed ? item.coverUrl : generateCoverDataUri(item),
-  );
+  let chapterFilter = $state("");
+  let collapsedVols = $state<Record<string, boolean>>({});
+
+  let coverSrc = $derived.by(() => {
+    if (item.coverUrl && !imgFailed) {
+      const proxied = resolveCoverUrl(item.coverUrl);
+      if (proxied) return proxied;
+    }
+    return generateCoverDataUri(item);
+  });
+
   let isFav = $derived(Boolean(libraryEntry?.favorite));
   let downloadableFormats = $derived(item.formats.filter((f) => f.format !== "web"));
+
+  let allChapters = $derived(volumes.flatMap((v) => v.chapters));
+  let totalUniqueCount = $derived(allChapters.length);
+  let totalAltsMerged = $derived(
+    allChapters.reduce((sum, ch) => sum + (ch.altCount ?? 0), 0),
+  );
+
+  let filteredVolumes = $derived.by(() => {
+    const q = chapterFilter.trim().toLowerCase();
+    if (!q) return volumes;
+    return volumes
+      .map((vol) => ({
+        ...vol,
+        chapters: vol.chapters.filter(
+          (ch) =>
+            (ch.chapter ?? "").toLowerCase().includes(q) ||
+            (ch.title ?? "").toLowerCase().includes(q) ||
+            (ch.scanlationGroup ?? "").toLowerCase().includes(q) ||
+            vol.label.toLowerCase().includes(q),
+        ),
+      }))
+      .filter((vol) => vol.chapters.length > 0);
+  });
+
+  function activeTaskForVolume(volLabel: string): DownloadTask | undefined {
+    const needle = `${item.title} — ${volLabel}`;
+    return downloads.find((d) => d.title === needle && d.status === "downloading");
+  }
 
   function formatDate(iso?: string | null): string {
     if (!iso) return "";
@@ -49,10 +111,13 @@
     if (Number.isNaN(d.getTime())) return "";
     return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
   }
+
+  function toggleVol(volKey: string) {
+    collapsedVols = { ...collapsedVols, [volKey]: !collapsedVols[volKey] };
+  }
 </script>
 
 <section class="detail-stage">
-  <!-- Subtle Lumina-inspired ambient backdrop derived from cover art -->
   <div class="ambient-bg" style="background-image: url('{coverSrc}');"></div>
 
   <div class="detail-scroll">
@@ -65,8 +130,7 @@
       <div class="detail-nav-right">
         <button
           id="detail-fav-btn"
-          class="pill-btn"
-          class:fav-active={isFav}
+          class={["pill-btn", isFav && "fav-active"]}
           onclick={onToggleFavorite}
         >
           <Icon name="star" size={14} filled={isFav} />
@@ -103,6 +167,7 @@
         <img
           src={coverSrc}
           alt={item.title}
+          referrerpolicy="no-referrer"
           onerror={() => {
             imgFailed = true;
           }}
@@ -165,18 +230,28 @@
             <button
               id="detail-read-first-btn"
               class="pill-btn primary"
-              onclick={() => chapters.length > 0 && onReadChapter(chapters[chapters.length - 1])}
-              disabled={chapters.length === 0}
+              onclick={() => allChapters.length > 0 && onReadChapter(allChapters[0])}
+              disabled={allChapters.length === 0}
             >
               <Icon name="eye" size={15} />
               <span>Start Reading</span>
             </button>
-            {#if chapters.length > 0}
+            {#if allChapters.length > 0}
               <button
                 class="pill-btn"
-                onclick={() => onReadChapter(chapters[0])}
+                onclick={() => onReadChapter(allChapters[allChapters.length - 1])}
               >
-                <span>Latest: Ch. {chapters[0].chapter ?? "?"}</span>
+                <span>Latest: Ch. {allChapters[allChapters.length - 1].chapter ?? "?"}</span>
+              </button>
+            {/if}
+            {#if volumes.length > 0}
+              <button
+                id="detail-download-all-vols-btn"
+                class="pill-btn"
+                onclick={onDownloadAllVolumes}
+              >
+                <Icon name="download" size={14} />
+                <span>Download All ({volumes.length} {volumes.length === 1 ? "Vol" : "Vols"})</span>
               </button>
             {/if}
           {:else}
@@ -197,6 +272,27 @@
           {/if}
         </div>
 
+        <!-- Direct download folder selector & Explorer shortcut -->
+        <div class="folder-strip">
+          <div class="folder-info">
+            <Icon name="folder" size={14} />
+            <span class="folder-label">Download folder:</span>
+            <code class="folder-path" title={downloadDir}>{downloadDir}</code>
+          </div>
+          <div class="folder-actions">
+            <button id="detail-change-folder-btn" class="mini-pill" onclick={onPickFolder}>
+              Change Folder…
+            </button>
+            <button
+              class="mini-pill"
+              onclick={() => onOpenFolder(libraryEntry?.localPath ?? downloadDir)}
+            >
+              <Icon name="folder-open" size={12} />
+              <span>Open</span>
+            </button>
+          </div>
+        </div>
+
         {#if libraryEntry?.localPath}
           <div class="saved-banner">
             <Icon name="check" size={14} />
@@ -210,69 +306,158 @@
       <section class="chapters-card glass-card">
         <div class="chapters-head">
           <div class="chapters-title-wrap">
-            <h2>Chapters</h2>
-            <span class="chapters-count">{chapters.length} available</span>
+            <h2>Volumes &amp; Chapters</h2>
+            <span class="chapters-count">
+              {volumes.length} {volumes.length === 1 ? "volume" : "volumes"} · {totalUniqueCount} chapters
+              {#if deduplicateChapters && totalAltsMerged > 0}
+                · <strong class="dedup-note">{totalAltsMerged} duplicates removed</strong>
+              {/if}
+            </span>
           </div>
 
-          <div class="lang-filter seg-group" aria-label="Chapter language">
-            {#each [["en", "EN"], ["ja", "JA"], ["es", "ES"], ["fr", "FR"], ["all", "ALL"]] as [code, label]}
-              <button
-                class="seg-btn"
-                class:active={mangaLang === code}
-                onclick={() => onChangeMangaLang(code)}
-              >
-                {label}
-              </button>
-            {/each}
+          <div class="chapters-controls">
+            <div class="ch-search inset-field">
+              <Icon name="search" size={12} />
+              <input
+                type="text"
+                placeholder="Filter chapters…"
+                bind:value={chapterFilter}
+                aria-label="Filter chapters"
+              />
+            </div>
+
+            <button
+              id="dedup-toggle-btn"
+              class={["pill-btn", "small-btn", deduplicateChapters && "active"]}
+              onclick={onToggleDeduplicate}
+              title="Automatically pick the single best upload per chapter so volumes download with zero duplicates"
+            >
+              <Icon name="check" size={12} />
+              <span>{deduplicateChapters ? "No Duplicates" : "All Uploads"}</span>
+            </button>
+
+            <div class="lang-filter seg-group" aria-label="Chapter language">
+              {#each [["en", "EN"], ["ja", "JA"], ["es", "ES"], ["fr", "FR"], ["all", "ALL"]] as [code, label]}
+                <button
+                  class={["seg-btn", mangaLang === code && "active"]}
+                  onclick={() => onChangeMangaLang(code)}
+                >
+                  {label}
+                </button>
+              {/each}
+            </div>
           </div>
         </div>
 
-        {#if chaptersLoading}
-          <div class="chapters-empty">Loading chapters from MangaDex…</div>
-        {:else if chapters.length === 0}
+        {#if volumesLoading}
+          <div class="vol-skeletons">
+            {#each [1, 2, 3] as s (s)}
+              <div class="vol-skel shimmer"></div>
+            {/each}
+          </div>
+        {:else if filteredVolumes.length === 0}
           <div class="chapters-empty">
             No chapters found for language <strong>{mangaLang.toUpperCase()}</strong>. Try switching to ALL above.
           </div>
         {:else}
-          <div class="chapter-list">
-            {#each chapters as ch (ch.id)}
-              <div class="chapter-row">
-                <button class="chapter-main" onclick={() => onReadChapter(ch)}>
-                  <span class="ch-num">
-                    {#if ch.volume}Vol. {ch.volume} · {/if}Ch. {ch.chapter ?? "Oneshot"}
-                  </span>
-                  <span class="ch-title">{ch.title || "Untitled chapter"}</span>
-                  <span class="ch-meta">
-                    <span class="badge badge-muted">{ch.language.toUpperCase()}</span>
-                    {#if ch.scanlationGroup}
-                      <span>{ch.scanlationGroup}</span>
-                    {/if}
-                    {#if ch.pages > 0}
-                      <span>· {ch.pages}p</span>
-                    {/if}
-                    {#if ch.publishedAt}
-                      <span>· {formatDate(ch.publishedAt)}</span>
-                    {/if}
-                  </span>
-                </button>
+          <div class="volume-list">
+            {#each filteredVolumes as vol (vol.volume)}
+              <div class="volume-box">
+                <div class="volume-header">
+                  <button
+                    class="volume-toggle"
+                    onclick={() => toggleVol(vol.volume)}
+                    aria-expanded={!collapsedVols[vol.volume]}
+                  >
+                    <Icon name={collapsedVols[vol.volume] ? "chevron-right" : "chevron-down"} size={15} />
+                    <span class="vol-name">{vol.label}</span>
+                    <span class="badge badge-muted">{vol.chapterRange}</span>
+                    <span class="vol-meta">
+                      {vol.chapters.length} {vol.chapters.length === 1 ? "chapter" : "chapters"}
+                      {#if vol.totalPages > 0}
+                        · {vol.totalPages} pages
+                      {/if}
+                    </span>
+                  </button>
 
-                <div class="chapter-actions">
-                  <button
-                    class="pill-btn primary small-btn"
-                    onclick={() => onReadChapter(ch)}
-                  >
-                    <Icon name="eye" size={13} />
-                    <span>Read</span>
-                  </button>
-                  <button
-                    class="pill-btn small-btn"
-                    onclick={() => onDownloadChapterCbz(ch)}
-                    title="Save chapter as CBZ archive"
-                  >
-                    <Icon name="download" size={13} />
-                    <span>CBZ</span>
-                  </button>
+                  <div class="vol-actions">
+                    <button
+                      class="pill-btn primary small-btn"
+                      onclick={() => onDownloadVolume(vol)}
+                      disabled={Boolean(activeTaskForVolume(vol.label))}
+                      title={volumeDownloadMode === "single-cbz"
+                        ? `Download all ${vol.chapters.length} unique chapters merged into one CBZ`
+                        : `Download all ${vol.chapters.length} unique chapters cleanly into ${vol.label} folder`}
+                    >
+                      <Icon name="download" size={13} />
+                      <span>
+                        {#if activeTaskForVolume(vol.label)}
+                          {Math.round(activeTaskForVolume(vol.label)?.percent ?? 0)}%
+                        {:else}
+                          Download {vol.volume === "Unassigned" ? "All" : `Vol. ${vol.volume}`}
+                        {/if}
+                      </span>
+                    </button>
+                  </div>
                 </div>
+
+                {#if activeTaskForVolume(vol.label)}
+                  <div class="vol-progress">
+                    <div class="vol-progress-track">
+                      <div
+                        class="vol-progress-fill"
+                        style="width: {Math.max(activeTaskForVolume(vol.label)?.percent ?? 8, 8)}%"
+                      ></div>
+                    </div>
+                    <span>{activeTaskForVolume(vol.label)?.detail ?? "Downloading unique chapters…"}</span>
+                  </div>
+                {/if}
+
+                {#if !collapsedVols[vol.volume]}
+                  <div class="chapter-list">
+                    {#each vol.chapters as ch (ch.id)}
+                      <div class="chapter-row">
+                        <button class="chapter-main" onclick={() => onReadChapter(ch)}>
+                          <span class="ch-num">Ch. {ch.chapter ?? "Oneshot"}</span>
+                          <span class="ch-title">{ch.title || "Untitled chapter"}</span>
+                          <span class="ch-meta">
+                            <span class="badge badge-muted">{ch.language.toUpperCase()}</span>
+                            {#if ch.scanlationGroup}
+                              <span>{ch.scanlationGroup}</span>
+                            {/if}
+                            {#if ch.pages > 0}
+                              <span>· {ch.pages}p</span>
+                            {/if}
+                            {#if (ch.altCount ?? 0) > 0}
+                              <span class="alt-pill">+{ch.altCount} dup merged</span>
+                            {/if}
+                            {#if ch.publishedAt}
+                              <span>· {formatDate(ch.publishedAt)}</span>
+                            {/if}
+                          </span>
+                        </button>
+
+                        <div class="chapter-actions">
+                          <button
+                            class="pill-btn primary small-btn"
+                            onclick={() => onReadChapter(ch)}
+                          >
+                            <Icon name="eye" size={13} />
+                            <span>Read</span>
+                          </button>
+                          <button
+                            class="pill-btn small-btn"
+                            onclick={() => onDownloadChapterCbz(ch)}
+                            title="Save chapter as CBZ archive"
+                          >
+                            <Icon name="download" size={13} />
+                            <span>CBZ</span>
+                          </button>
+                        </div>
+                      </div>
+                    {/each}
+                  </div>
+                {/if}
               </div>
             {/each}
           </div>
@@ -296,7 +481,7 @@
     background-size: cover;
     background-position: center;
     filter: blur(56px) saturate(1.4);
-    opacity: 0.16;
+    opacity: 0.17;
     pointer-events: none;
     transform: scale(1.1);
   }
@@ -307,7 +492,7 @@
     height: 100%;
     overflow-y: auto;
     padding: 8px 24px 36px;
-    max-width: 1080px;
+    max-width: 1120px;
     margin: 0 auto;
     display: flex;
     flex-direction: column;
@@ -338,7 +523,7 @@
 
   .hero-card {
     display: grid;
-    grid-template-columns: 210px 1fr;
+    grid-template-columns: 214px 1fr;
     gap: 24px;
     padding: 22px;
   }
@@ -412,7 +597,7 @@
     font-size: 13.5px;
     line-height: 1.62;
     color: color-mix(in srgb, var(--text) 88%, var(--muted));
-    max-width: 68ch;
+    max-width: 72ch;
   }
 
   .tags-row {
@@ -434,14 +619,73 @@
     align-items: center;
     flex-wrap: wrap;
     gap: 8px;
-    margin-top: 6px;
+    margin-top: 4px;
+  }
+
+  .folder-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 8px 12px;
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--text) 5%, transparent);
+    border: 1px solid var(--border);
+    margin-top: 2px;
+  }
+
+  .folder-info {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  .folder-label {
+    white-space: nowrap;
+  }
+
+  .folder-path {
+    font-family: ui-monospace, monospace;
+    font-size: 11.5px;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 340px;
+  }
+
+  .folder-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .mini-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 25px;
+    padding: 0 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--accent-text);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    transition: background var(--transition-fast);
+  }
+
+  .mini-pill:hover {
+    background: color-mix(in srgb, var(--accent) 24%, transparent);
   }
 
   .saved-banner {
     display: inline-flex;
     align-items: center;
     gap: 7px;
-    margin-top: 4px;
     padding: 7px 12px;
     border-radius: 10px;
     font-size: 12px;
@@ -472,12 +716,12 @@
 
   .chapters-title-wrap {
     display: flex;
-    align-items: baseline;
-    gap: 10px;
+    flex-direction: column;
+    gap: 2px;
   }
 
   .chapters-title-wrap h2 {
-    font-size: 15.5px;
+    font-size: 16px;
     font-weight: 700;
   }
 
@@ -486,10 +730,114 @@
     color: var(--muted);
   }
 
+  .dedup-note {
+    color: var(--ok-text);
+    font-weight: 600;
+  }
+
+  .chapters-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .ch-search {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 10px;
+    color: var(--muted);
+    width: 168px;
+  }
+
+  .ch-search input {
+    width: 100%;
+    border: 0;
+    background: transparent;
+    outline: none;
+    font-size: 12px;
+    color: var(--text);
+  }
+
+  .volume-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .volume-box {
+    border-radius: 14px;
+    border: 1px solid var(--border);
+    background: color-mix(in srgb, var(--text) 3.5%, transparent);
+    overflow: hidden;
+  }
+
+  .volume-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 14px;
+    background: color-mix(in srgb, var(--text) 4%, transparent);
+    flex-wrap: wrap;
+  }
+
+  .volume-toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1;
+    min-width: 220px;
+    text-align: left;
+    color: var(--text);
+  }
+
+  .vol-name {
+    font-size: 14px;
+    font-weight: 700;
+  }
+
+  .vol-meta {
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .vol-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .vol-progress {
+    padding: 8px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 11.5px;
+    color: var(--accent-text);
+    border-top: 1px solid var(--border);
+  }
+
+  .vol-progress-track {
+    height: 4px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--text) 12%, transparent);
+    overflow: hidden;
+  }
+
+  .vol-progress-fill {
+    height: 100%;
+    background: var(--accent-fill);
+    transition: width 200ms ease;
+  }
+
   .chapter-list {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 5px;
+    padding: 10px 12px 12px;
   }
 
   .chapter-row {
@@ -497,15 +845,15 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 10px 12px;
-    border-radius: 12px;
-    background: color-mix(in srgb, var(--text) 4%, transparent);
-    border: 1px solid var(--border);
+    padding: 9px 12px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--text) 3.5%, transparent);
+    border: 1px solid transparent;
     transition: background var(--transition-fast), border-color var(--transition-fast);
   }
 
   .chapter-row:hover {
-    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    background: color-mix(in srgb, var(--accent) 9%, transparent);
     border-color: color-mix(in srgb, var(--accent) 32%, transparent);
   }
 
@@ -516,7 +864,7 @@
     flex-direction: column;
     align-items: flex-start;
     text-align: left;
-    gap: 3px;
+    gap: 2px;
   }
 
   .ch-num {
@@ -544,6 +892,15 @@
     color: var(--muted);
   }
 
+  .alt-pill {
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--ok) 14%, transparent);
+    color: var(--ok-text);
+    font-weight: 600;
+  }
+
   .chapter-actions {
     display: flex;
     align-items: center;
@@ -553,8 +910,32 @@
 
   .small-btn {
     height: 28px;
-    padding: 0 10px;
+    padding: 0 11px;
     font-size: 12px;
+  }
+
+  .vol-skeletons {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .vol-skel {
+    height: 62px;
+    border-radius: 12px;
+    background: linear-gradient(
+      110deg,
+      color-mix(in srgb, var(--text) 7%, transparent) 20%,
+      color-mix(in srgb, var(--text) 14%, transparent) 45%,
+      color-mix(in srgb, var(--text) 7%, transparent) 70%
+    );
+    background-size: 220% 100%;
+    animation: shimmerMove 1.2s ease-in-out infinite;
+  }
+
+  @keyframes shimmerMove {
+    0% { background-position: 100% 0; }
+    100% { background-position: -100% 0; }
   }
 
   .chapters-empty {

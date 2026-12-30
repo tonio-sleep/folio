@@ -56,6 +56,10 @@
     <path d="m15 18-6-6 6-6" />
   {:else if name === "chevron-right"}
     <path d="m9 18 6-6-6-6" />
+  {:else if name === "chevron-down"}
+    <path d="m6 9 6 6 6-6" />
+  {:else if name === "chevron-up"}
+    <path d="m18 15-6-6-6 6" />
   {:else if name === "external"}
     <path d="M15 3h6v6" />
     <path d="M10 14 21 3" />
@@ -74,15 +78,14 @@
   {:else if name === "keyboard"}
     <rect x="2" y="5" width="20" height="14" rx="2.5" />
     <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
-  {:else if name === "library"}
-    <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
-  {:else if name === "manga"}
-    <rect x="3" y="3" width="18" height="18" rx="2.5" />
-    <path d="M3 10h18M12 10v11" />
+  {:else if name === "folder"}
+    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+  {:else if name === "folder-open"}
+    <path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" />
+  {:else if name === "list"}
+    <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
   {:else if name === "check"}
     <polyline points="20 6 9 17 4 12" />
-  {:else if name === "maximize"}
-    <path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3" />
   {:else if name === "rss"}
     <path d="M4 11a9 9 0 0 1 9 9" />
     <path d="M4 4a16 16 0 0 1 16 16" />
