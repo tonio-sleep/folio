@@ -182,6 +182,7 @@ export interface Settings {
   dataSaver: boolean;
   readerMode: ReaderMode;
   readerRtl: boolean;
+  invertReaderArrows?: boolean;
   enabledSources: SourceId[];
   opdsFeeds: OpdsFeed[];
   volumeDownloadMode: VolumeDownloadMode;

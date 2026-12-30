@@ -31,10 +31,12 @@
     loading: boolean;
     readerMode: ReaderMode;
     readerRtl: boolean;
+    invertReaderArrows?: boolean;
     onClose: () => void;
     onSelectChapter: (chapter: Chapter) => void;
     onChangeMode: (mode: ReaderMode) => void;
     onToggleRtl: () => void;
+    onToggleInvertArrows?: () => void;
     onAddBookmark: (
       label: string,
       chapterId?: string | null,
@@ -58,10 +60,12 @@
     loading,
     readerMode,
     readerRtl,
+    invertReaderArrows = false,
     onClose,
     onSelectChapter,
     onChangeMode,
     onToggleRtl,
+    onToggleInvertArrows,
     onAddBookmark,
     onRemoveBookmark,
     onJumpBookmark,
@@ -173,6 +177,17 @@
     const second = pageIndex + 1 < mangaPages.length ? pageIndex + 1 : null;
     if (second === null) return [pageIndex];
     return readerRtl ? [second, pageIndex] : [pageIndex, second];
+  });
+
+  let reverseArrows = $derived(readerRtl !== Boolean(invertReaderArrows));
+
+  let pageCounterLabel = $derived.by(() => {
+    if (readerMode === "double" && spreadIndices.length === 2) {
+      const a = Math.min(spreadIndices[0], spreadIndices[1]) + 1;
+      const b = Math.max(spreadIndices[0], spreadIndices[1]) + 1;
+      return `${a}–${b} / ${totalPages}`;
+    }
+    return `${pageIndex + 1} / ${totalPages}`;
   });
 
   let mangaFilterStyle = $derived(
@@ -289,8 +304,13 @@
   }
 
   function handleKeydown(e: KeyboardEvent) {
-    const tag = (e.target as HTMLElement | null)?.tagName;
-    const isTyping = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+    const target = e.target as HTMLElement | null;
+    const tag = target?.tagName;
+    const inputType = tag === "INPUT" ? (target as HTMLInputElement).type : "";
+    const isTyping =
+      tag === "TEXTAREA" ||
+      tag === "SELECT" ||
+      (tag === "INPUT" && inputType !== "checkbox" && inputType !== "button");
 
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f" && !isManga && !bookContent?.pdfUrl) {
       e.preventDefault();
@@ -331,8 +351,8 @@
     } else if (e.key === "]" && !isManga && bookChapterIdx + 1 < bookChapters.length) {
       selectBookChapter(bookChapterIdx + 1);
     } else if (isManga && readerMode !== "strip") {
-      if (e.key === "ArrowRight") stepPage(readerRtl ? -1 : 1);
-      else if (e.key === "ArrowLeft") stepPage(readerRtl ? 1 : -1);
+      if (e.key === "ArrowRight") stepPage(reverseArrows ? -1 : 1);
+      else if (e.key === "ArrowLeft") stepPage(reverseArrows ? 1 : -1);
       else if (e.key === " ") {
         e.preventDefault();
         stepPage(1);
@@ -480,18 +500,19 @@
         </div>
 
         <button
+          id="reader-dir-btn"
           class="pill-btn glass-pill"
           onclick={onToggleRtl}
-          title="Toggle Manga reading direction"
+          title="Flip reading direction & double-page order (LTR: 1|2, → Next · RTL: 2|1, ← Next)"
         >
-          {readerRtl ? "RTL ←" : "LTR →"}
+          {readerRtl ? "RTL · 2|1" : "LTR · 1|2"}
         </button>
 
         <button
           id="reader-comfort-btn"
           class={["pill-btn", "glass-pill", "icon-only", showComfort && "hud-active"]}
           onclick={() => (showComfort = !showComfort)}
-          title="Reading Comfort (Brightness, Contrast, Warm Tint)"
+          title="Reading Comfort, Fit & Flip Controls"
           aria-label="Reading Comfort"
         >
           <Icon name="sliders" size={14} />
@@ -569,6 +590,36 @@
           Reset
         </button>
       </div>
+
+      <div class="pop-row">
+        <span>Page Order</span>
+        <div class="seg-group">
+          <button
+            class={["seg-btn", !readerRtl && "active"]}
+            onclick={() => readerRtl && onToggleRtl()}
+          >
+            1 | 2 (LTR)
+          </button>
+          <button
+            class={["seg-btn", readerRtl && "active"]}
+            onclick={() => !readerRtl && onToggleRtl()}
+          >
+            2 | 1 (RTL)
+          </button>
+        </div>
+      </div>
+
+      {#if onToggleInvertArrows}
+        <label class="pop-check">
+          <input
+            id="reader-flip-arrows-check"
+            type="checkbox"
+            checked={Boolean(invertReaderArrows)}
+            onchange={() => onToggleInvertArrows()}
+          />
+          <span>Flip ← / → arrow keys &amp; edge clicks</span>
+        </label>
+      {/if}
 
       <div class="pop-row">
         <span>Page Fit</span>
@@ -886,8 +937,8 @@
         <div class="manga-paged">
           <button
             class="edge-tap left"
-            onclick={() => stepPage(readerRtl ? 1 : -1)}
-            aria-label="Previous page"
+            onclick={() => stepPage(reverseArrows ? 1 : -1)}
+            aria-label={reverseArrows ? "Next page" : "Previous page"}
           ></button>
 
           <button
@@ -920,8 +971,8 @@
 
           <button
             class="edge-tap right"
-            onclick={() => stepPage(readerRtl ? -1 : 1)}
-            aria-label="Next page"
+            onclick={() => stepPage(reverseArrows ? -1 : 1)}
+            aria-label={reverseArrows ? "Previous page" : "Next page"}
           ></button>
         </div>
       {/if}
@@ -1011,11 +1062,21 @@
                 «
               </button>
             {/if}
-            <button class="dock-btn" onclick={() => stepPage(-1)} aria-label="Previous page">
+            <button
+              class="dock-btn"
+              onclick={() => stepPage(reverseArrows ? 1 : -1)}
+              title={reverseArrows ? "Next page" : "Previous page"}
+              aria-label={reverseArrows ? "Next page" : "Previous page"}
+            >
               <Icon name="chevron-left" size={15} />
             </button>
-            <span class="page-counter">{pageIndex + 1} / {totalPages}</span>
-            <button class="dock-btn" onclick={() => stepPage(1)} aria-label="Next page">
+            <span class="page-counter">{pageCounterLabel}</span>
+            <button
+              class="dock-btn"
+              onclick={() => stepPage(reverseArrows ? -1 : 1)}
+              title={reverseArrows ? "Previous page" : "Next page"}
+              aria-label={reverseArrows ? "Previous page" : "Next page"}
+            >
               <Icon name="chevron-right" size={15} />
             </button>
             {#if nextChapter}

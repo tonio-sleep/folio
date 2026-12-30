@@ -348,6 +348,8 @@ pub struct Settings {
     pub data_saver: bool,
     pub reader_mode: String,
     pub reader_rtl: bool,
+    #[serde(default)]
+    pub invert_reader_arrows: bool,
     pub enabled_sources: Vec<SourceId>,
     pub opds_feeds: Vec<OpdsFeed>,
     #[serde(default = "default_volume_mode")]
@@ -378,7 +380,8 @@ impl Default for Settings {
             manga_lang: "en".into(),
             data_saver: false,
             reader_mode: "single".into(),
-            reader_rtl: true,
+            reader_rtl: false,
+            invert_reader_arrows: false,
             enabled_sources: SourceId::all_builtin().to_vec(),
             opds_feeds: Vec::new(),
             volume_download_mode: default_volume_mode(),

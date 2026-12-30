@@ -880,10 +880,24 @@
       loading={readerLoading}
       readerMode={settings.readerMode}
       readerRtl={settings.readerRtl}
+      invertReaderArrows={Boolean(settings.invertReaderArrows)}
       onClose={() => (readerItem = null)}
       onSelectChapter={(ch) => readerItem && openMangaChapter(readerItem, ch, 1)}
       onChangeMode={(mode: ReaderMode) => updateSettings({ ...settings, readerMode: mode })}
-      onToggleRtl={() => updateSettings({ ...settings, readerRtl: !settings.readerRtl })}
+      onToggleRtl={() => {
+        const nextRtl = !settings.readerRtl;
+        updateSettings({ ...settings, readerRtl: nextRtl });
+        showToast(
+          nextRtl
+            ? "Right ← Left mode (Spread 2 | 1, ← Next)"
+            : "Left → Right mode (Spread 1 | 2, → Next)",
+        );
+      }}
+      onToggleInvertArrows={() => {
+        const nextInv = !settings.invertReaderArrows;
+        updateSettings({ ...settings, invertReaderArrows: nextInv });
+        showToast(nextInv ? "Left / Right arrow controls flipped" : "Left / Right arrow controls reset to normal");
+      }}
       onAddBookmark={async (label, chId, chIdx, page) => {
         if (!readerItem) return;
         libraryEntries = await addItemBookmark(readerItem, label, chId, chIdx, page);

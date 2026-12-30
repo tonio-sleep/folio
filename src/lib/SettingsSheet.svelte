@@ -354,15 +354,44 @@
 
         <div class="setting-row">
           <div>
-            <h3>Right-to-Left Manga &amp; Data Saver</h3>
-            <p class="hint">Traditional RTL page turns and optional MangaDex compressed pages.</p>
+            <h3>Reading Direction &amp; Double-Page Order</h3>
+            <p class="hint">
+              Left → Right puts Page 1 on the left (1 | 2) and → goes forward. Right ← Left puts Page 1 on the right (2 | 1, Japanese manga style).
+            </p>
+          </div>
+          <div class="seg-group">
+            <button
+              id="dir-ltr-btn"
+              class={["seg-btn", !settings.readerRtl && "active"]}
+              onclick={() => onUpdate({ ...settings, readerRtl: false })}
+            >
+              LTR (1 | 2)
+            </button>
+            <button
+              id="dir-rtl-btn"
+              class={["seg-btn", settings.readerRtl && "active"]}
+              onclick={() => onUpdate({ ...settings, readerRtl: true })}
+            >
+              RTL (2 | 1)
+            </button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <h3>Flip Left / Right Arrows &amp; Data Saver</h3>
+            <p class="hint">
+              Swap ← / → arrow keys and edge clicks independently of page spread order, or enable MangaDex Data Saver.
+            </p>
           </div>
           <div class="inline-btns">
             <button
-              class={["pill-btn", settings.readerRtl && "active"]}
-              onclick={() => onUpdate({ ...settings, readerRtl: !settings.readerRtl })}
+              id="invert-arrows-btn"
+              class={["pill-btn", settings.invertReaderArrows && "active"]}
+              onclick={() =>
+                onUpdate({ ...settings, invertReaderArrows: !settings.invertReaderArrows })}
             >
-              {settings.readerRtl ? "RTL" : "LTR"}
+              {settings.invertReaderArrows ? "Arrows: Flipped" : "Arrows: Normal"}
             </button>
             <button
               class={["pill-btn", settings.dataSaver && "active"]}

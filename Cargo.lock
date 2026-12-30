@@ -1105,7 +1105,7 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "fl-core"
-version = "3.0.0"
+version = "3.0.1"
 dependencies = [
  "chrono",
  "serde",
@@ -1113,7 +1113,7 @@ dependencies = [
 
 [[package]]
 name = "fl-library"
-version = "3.0.0"
+version = "3.0.1"
 dependencies = [
  "chrono",
  "fl-core",
@@ -1130,7 +1130,7 @@ dependencies = [
 
 [[package]]
 name = "fl-sources"
-version = "3.0.0"
+version = "3.0.1"
 dependencies = [
  "fl-core",
  "futures-util",
@@ -1170,7 +1170,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "folio"
-version = "3.0.0"
+version = "3.0.1"
 dependencies = [
  "chrono",
  "dirs 6.0.0",
