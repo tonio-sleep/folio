@@ -11,7 +11,7 @@ pub mod reader;
 
 use fl_core::{
     BookContent, CatalogItem, Chapter, ChapterPages, MediaKind, OpdsFeed, SearchBatchEvent,
-    SearchQuery, SearchResult, SourceId, deduplicate_and_sort,
+    SearchQuery, SearchResult, SourceId, deduplicate_and_rank,
 };
 use reqwest::Client;
 use std::collections::HashMap;
@@ -209,7 +209,7 @@ impl SourceClient {
             }
         }
 
-        let sorted = deduplicate_and_sort(items, query.sort);
+        let sorted = deduplicate_and_rank(items, query.sort, &query.q);
         let total = sorted.len();
 
         let result = SearchResult {

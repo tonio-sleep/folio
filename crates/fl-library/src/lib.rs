@@ -3,8 +3,9 @@
 
 use chrono::Utc;
 use fl_core::{
-    BookFormat, CatalogItem, Chapter, DownloadProgress, LibraryEntry, MediaKind, OpdsFeed,
-    Settings, deduplicate_chapters, normalize_number_key, sanitize_filename,
+    BookFormat, Bookmark, CatalogItem, Chapter, DownloadProgress, LibraryEntry, MediaKind,
+    OpdsFeed, ReadingStatus, Settings, deduplicate_chapters, normalize_number_key,
+    sanitize_filename,
 };
 use futures_util::{StreamExt, stream};
 use reqwest::Client;
@@ -126,9 +127,43 @@ impl LibraryStore {
         Ok(())
     }
 
-    pub fn upsert_entry(&self, entry: LibraryEntry) -> Result<Vec<LibraryEntry>> {
+    fn fresh_entry(item: CatalogItem) -> LibraryEntry {
+        LibraryEntry {
+            item,
+            local_path: None,
+            format: None,
+            file_size: None,
+            sha256: None,
+            added_at: Utc::now(),
+            last_opened_at: None,
+            progress_percent: 0.0,
+            last_chapter_id: None,
+            last_page: None,
+            favorite: false,
+            status: ReadingStatus::Unread,
+            collections: Vec::new(),
+            bookmarks: Vec::new(),
+        }
+    }
+
+    pub fn upsert_entry(&self, mut entry: LibraryEntry) -> Result<Vec<LibraryEntry>> {
         let mut entries = self.load_entries()?;
         if let Some(existing) = entries.iter_mut().find(|e| e.item.id == entry.item.id) {
+            if entry.collections.is_empty() {
+                entry.collections = existing.collections.clone();
+            }
+            if entry.bookmarks.is_empty() {
+                entry.bookmarks = existing.bookmarks.clone();
+            }
+            if entry.status == ReadingStatus::Unread {
+                entry.status = existing.status;
+            }
+            if !entry.favorite {
+                entry.favorite = existing.favorite;
+            }
+            if entry.progress_percent == 0.0 {
+                entry.progress_percent = existing.progress_percent;
+            }
             *existing = entry;
         } else {
             entries.insert(0, entry);
@@ -145,19 +180,8 @@ impl LibraryStore {
             self.save_entries(&entries)?;
             return Ok(updated);
         }
-        let created = LibraryEntry {
-            item,
-            local_path: None,
-            format: None,
-            file_size: None,
-            sha256: None,
-            added_at: Utc::now(),
-            last_opened_at: None,
-            progress_percent: 0.0,
-            last_chapter_id: None,
-            last_page: None,
-            favorite: true,
-        };
+        let mut created = Self::fresh_entry(item);
+        created.favorite = true;
         entries.insert(0, created.clone());
         self.save_entries(&entries)?;
         Ok(created)
@@ -172,31 +196,125 @@ impl LibraryStore {
     ) -> Result<LibraryEntry> {
         let mut entries = self.load_entries()?;
         let clamped = progress_percent.clamp(0.0, 100.0);
+        let auto_status = if clamped >= 98.0 {
+            ReadingStatus::Completed
+        } else if clamped > 0.0 {
+            ReadingStatus::Reading
+        } else {
+            ReadingStatus::Unread
+        };
+
         if let Some(existing) = entries.iter_mut().find(|e| e.item.id == item.id) {
             existing.progress_percent = clamped;
             existing.last_chapter_id = last_chapter_id;
             existing.last_page = last_page;
             existing.last_opened_at = Some(Utc::now());
+            if existing.status == ReadingStatus::Unread
+                || existing.status == ReadingStatus::PlanToRead
+                || auto_status == ReadingStatus::Completed
+            {
+                existing.status = auto_status;
+            }
             let updated = existing.clone();
             self.save_entries(&entries)?;
             return Ok(updated);
         }
-        let created = LibraryEntry {
-            item,
-            local_path: None,
-            format: None,
-            file_size: None,
-            sha256: None,
-            added_at: Utc::now(),
-            last_opened_at: Some(Utc::now()),
-            progress_percent: clamped,
-            last_chapter_id,
-            last_page,
-            favorite: false,
-        };
+        let mut created = Self::fresh_entry(item);
+        created.last_opened_at = Some(Utc::now());
+        created.progress_percent = clamped;
+        created.last_chapter_id = last_chapter_id;
+        created.last_page = last_page;
+        created.status = auto_status;
         entries.insert(0, created.clone());
         self.save_entries(&entries)?;
         Ok(created)
+    }
+
+    pub fn set_reading_status(
+        &self,
+        item: CatalogItem,
+        status: ReadingStatus,
+    ) -> Result<LibraryEntry> {
+        let mut entries = self.load_entries()?;
+        if let Some(existing) = entries.iter_mut().find(|e| e.item.id == item.id) {
+            existing.status = status;
+            let updated = existing.clone();
+            self.save_entries(&entries)?;
+            return Ok(updated);
+        }
+        let mut created = Self::fresh_entry(item);
+        created.status = status;
+        entries.insert(0, created.clone());
+        self.save_entries(&entries)?;
+        Ok(created)
+    }
+
+    pub fn set_collections(
+        &self,
+        item: CatalogItem,
+        collections: Vec<String>,
+    ) -> Result<LibraryEntry> {
+        let mut clean: Vec<String> = collections
+            .into_iter()
+            .map(|c| c.trim().to_string())
+            .filter(|c| !c.is_empty())
+            .collect();
+        clean.sort();
+        clean.dedup();
+
+        let mut entries = self.load_entries()?;
+        if let Some(existing) = entries.iter_mut().find(|e| e.item.id == item.id) {
+            existing.collections = clean;
+            let updated = existing.clone();
+            self.save_entries(&entries)?;
+            return Ok(updated);
+        }
+        let mut created = Self::fresh_entry(item);
+        created.collections = clean;
+        entries.insert(0, created.clone());
+        self.save_entries(&entries)?;
+        Ok(created)
+    }
+
+    pub fn add_bookmark(
+        &self,
+        item: CatalogItem,
+        label: String,
+        chapter_id: Option<String>,
+        chapter_index: Option<usize>,
+        page: Option<u32>,
+    ) -> Result<LibraryEntry> {
+        let bm = Bookmark {
+            id: format!("bm-{}", Utc::now().timestamp_millis()),
+            label,
+            chapter_id,
+            chapter_index,
+            page,
+            created_at: Utc::now(),
+        };
+        let mut entries = self.load_entries()?;
+        if let Some(existing) = entries.iter_mut().find(|e| e.item.id == item.id) {
+            existing.bookmarks.insert(0, bm);
+            let updated = existing.clone();
+            self.save_entries(&entries)?;
+            return Ok(updated);
+        }
+        let mut created = Self::fresh_entry(item);
+        created.bookmarks.push(bm);
+        entries.insert(0, created.clone());
+        self.save_entries(&entries)?;
+        Ok(created)
+    }
+
+    pub fn remove_bookmark(&self, item_id: &str, bookmark_id: &str) -> Result<Option<LibraryEntry>> {
+        let mut entries = self.load_entries()?;
+        if let Some(existing) = entries.iter_mut().find(|e| e.item.id == item_id) {
+            existing.bookmarks.retain(|b| b.id != bookmark_id);
+            let updated = existing.clone();
+            self.save_entries(&entries)?;
+            return Ok(Some(updated));
+        }
+        Ok(None)
     }
 
     pub fn remove_entry(&self, item_id: &str, delete_file: bool) -> Result<bool> {
@@ -395,17 +513,12 @@ impl LibraryStore {
             .unwrap_or(false);
 
         self.upsert_entry(LibraryEntry {
-            item: item.clone(),
             local_path: Some(outcome.local_path.clone()),
             format: Some(format),
             file_size: Some(bytes_received),
             sha256: Some(sha256),
-            added_at: Utc::now(),
-            last_opened_at: None,
-            progress_percent: 0.0,
-            last_chapter_id: None,
-            last_page: None,
             favorite: existing_fav,
+            ..Self::fresh_entry(item.clone())
         })?;
 
         on_progress(DownloadProgress {
@@ -545,17 +658,14 @@ impl LibraryStore {
             .unwrap_or(false);
 
         self.upsert_entry(LibraryEntry {
-            item: item.clone(),
             local_path: Some(outcome.local_path.clone()),
             format: Some(BookFormat::Cbz),
             file_size: Some(file_size),
             sha256: Some(sha256),
-            added_at: Utc::now(),
-            last_opened_at: None,
-            progress_percent: 0.0,
             last_chapter_id: Some(chapter.id.clone()),
             last_page: Some(1),
             favorite: existing_fav,
+            ..Self::fresh_entry(item.clone())
         })?;
 
         on_progress(DownloadProgress {
@@ -690,17 +800,14 @@ impl LibraryStore {
                 .map(|e| e.favorite)
                 .unwrap_or(false);
             self.upsert_entry(LibraryEntry {
-                item: item.clone(),
                 local_path: Some(archive_path.to_string_lossy().into_owned()),
                 format: Some(BookFormat::Cbz),
                 file_size: Some(sz),
                 sha256: Some(sha),
-                added_at: Utc::now(),
-                last_opened_at: None,
-                progress_percent: 0.0,
                 last_chapter_id: unique_chapters.first().map(|c| c.id.clone()),
                 last_page: Some(1),
                 favorite: existing_fav,
+                ..Self::fresh_entry(item.clone())
             })?;
             archive_path.to_string_lossy().into_owned()
         } else {
@@ -759,17 +866,14 @@ impl LibraryStore {
                 .map(|e| e.favorite)
                 .unwrap_or(false);
             self.upsert_entry(LibraryEntry {
-                item: item.clone(),
                 local_path: Some(vol_dir.to_string_lossy().into_owned()),
                 format: Some(BookFormat::Cbz),
                 file_size: Some(total_bytes),
                 sha256: None,
-                added_at: Utc::now(),
-                last_opened_at: None,
-                progress_percent: 0.0,
                 last_chapter_id: unique_chapters.first().map(|c| c.id.clone()),
                 last_page: Some(1),
                 favorite: existing_fav,
+                ..Self::fresh_entry(item.clone())
             })?;
             vol_dir.to_string_lossy().into_owned()
         };
@@ -974,6 +1078,37 @@ mod tests {
             |_| {},
         );
         assert_send(&fut);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn persists_reading_status_collections_and_bookmarks() {
+        let root = std::env::temp_dir().join(format!(
+            "folio-v3-shelf-{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let store = LibraryStore::new(root.join("data"), root.join("downloads")).unwrap();
+        let item = test_item("gutenberg:35");
+
+        let e1 = store
+            .set_reading_status(item.clone(), fl_core::ReadingStatus::Reading)
+            .unwrap();
+        assert_eq!(e1.status, fl_core::ReadingStatus::Reading);
+
+        let e2 = store
+            .set_collections(item.clone(), vec!["Classics".into(), "  Sci-Fi ".into(), "Classics".into()])
+            .unwrap();
+        assert_eq!(e2.collections, vec!["Classics".to_string(), "Sci-Fi".to_string()]);
+
+        let e3 = store
+            .add_bookmark(item.clone(), "Chapter 3 · Page 14".into(), None, Some(2), Some(14))
+            .unwrap();
+        assert_eq!(e3.bookmarks.len(), 1);
+        let bm_id = e3.bookmarks[0].id.clone();
+
+        let e4 = store.remove_bookmark(&item.id, &bm_id).unwrap().unwrap();
+        assert!(e4.bookmarks.is_empty());
+
         let _ = fs::remove_dir_all(&root);
     }
 }

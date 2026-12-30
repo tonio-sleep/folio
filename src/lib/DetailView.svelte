@@ -2,19 +2,31 @@
   import Icon from "./Icon.svelte";
   import { generateCoverDataUri } from "./coverArt";
   import { formatNumber, resolveCoverUrl, sourceLabel } from "./prefs";
-  import type {
-    BookFormat,
-    CatalogItem,
-    Chapter,
-    DownloadTask,
-    LibraryEntry,
-    VolumeDownloadMode,
-    VolumeGroup,
+  import {
+    READING_STATUS_LABELS,
+    type BookFormat,
+    type Bookmark,
+    type CatalogItem,
+    type Chapter,
+    type DownloadTask,
+    type LibraryEntry,
+    type ReadingStatus,
+    type VolumeDownloadMode,
+    type VolumeGroup,
   } from "./types";
+
+  const STATUS_OPTIONS: ReadingStatus[] = [
+    "unread",
+    "reading",
+    "plan-to-read",
+    "on-hold",
+    "completed",
+  ];
 
   interface Props {
     item: CatalogItem;
     libraryEntry?: LibraryEntry;
+    availableCollections: string[];
     volumes: VolumeGroup[];
     volumesLoading: boolean;
     mangaLang: string;
@@ -24,8 +36,13 @@
     downloads: DownloadTask[];
     onBack: () => void;
     onToggleFavorite: () => void;
+    onChangeStatus: (status: ReadingStatus) => void;
+    onUpdateCollections: (collections: string[]) => void;
+    onOpenBookmark: (bm: Bookmark) => void;
+    onRemoveBookmark: (bookmarkId: string) => void;
     onDownloadFormat: (format: BookFormat, url: string) => void;
     onReadBook: () => void;
+    onReadLocalCbz: (cbzPath: string) => void;
     onReadChapter: (chapter: Chapter) => void;
     onDownloadChapterCbz: (chapter: Chapter) => void;
     onDownloadVolume: (volume: VolumeGroup) => void;
@@ -40,6 +57,7 @@
   let {
     item,
     libraryEntry,
+    availableCollections,
     volumes,
     volumesLoading,
     mangaLang,
@@ -49,8 +67,13 @@
     downloads,
     onBack,
     onToggleFavorite,
+    onChangeStatus,
+    onUpdateCollections,
+    onOpenBookmark,
+    onRemoveBookmark,
     onDownloadFormat,
     onReadBook,
+    onReadLocalCbz,
     onReadChapter,
     onDownloadChapterCbz,
     onDownloadVolume,
@@ -65,6 +88,8 @@
   let imgFailed = $state(false);
   let chapterFilter = $state("");
   let collapsedVols = $state<Record<string, boolean>>({});
+  let addingCollection = $state(false);
+  let newColInput = $state("");
 
   let coverSrc = $derived.by(() => {
     if (item.coverUrl && !imgFailed) {
@@ -75,12 +100,22 @@
   });
 
   let isFav = $derived(Boolean(libraryEntry?.favorite));
+  let currentStatus = $derived<ReadingStatus>(libraryEntry?.status ?? "unread");
+  let itemCollections = $derived<string[]>(libraryEntry?.collections ?? []);
+  let bookmarks = $derived<Bookmark[]>(libraryEntry?.bookmarks ?? []);
+  let hasLocalCbz = $derived(Boolean(libraryEntry?.localPath?.toLowerCase().endsWith(".cbz")));
   let downloadableFormats = $derived(item.formats.filter((f) => f.format !== "web"));
 
   let allChapters = $derived(volumes.flatMap((v) => v.chapters));
   let totalUniqueCount = $derived(allChapters.length);
   let totalAltsMerged = $derived(
     allChapters.reduce((sum, ch) => sum + (ch.altCount ?? 0), 0),
+  );
+
+  let mergedCollectionChoices = $derived(
+    Array.from(new Set([...availableCollections, ...itemCollections])).sort((a, b) =>
+      a.localeCompare(b),
+    ),
   );
 
   let filteredVolumes = $derived.by(() => {
@@ -115,6 +150,23 @@
   function toggleVol(volKey: string) {
     collapsedVols = { ...collapsedVols, [volKey]: !collapsedVols[volKey] };
   }
+
+  function toggleCollection(colName: string) {
+    const has = itemCollections.includes(colName);
+    const next = has
+      ? itemCollections.filter((c) => c !== colName)
+      : [...itemCollections, colName];
+    onUpdateCollections(next);
+  }
+
+  function addNewCollection() {
+    const trimmed = newColInput.trim();
+    if (trimmed) {
+      onUpdateCollections([...itemCollections, trimmed]);
+      newColInput = "";
+    }
+    addingCollection = false;
+  }
 </script>
 
 <section class="detail-stage">
@@ -124,10 +176,25 @@
     <div class="detail-nav">
       <button id="detail-back-btn" class="pill-btn" onclick={onBack}>
         <Icon name="back" size={14} />
-        <span>Back to Gallery</span>
+        <span>Back</span>
       </button>
 
       <div class="detail-nav-right">
+        <label class="status-select-wrap">
+          <span class="sr-only">Reading Status</span>
+          <select
+            id="detail-status-select"
+            class="pill-btn status-select"
+            value={currentStatus}
+            onchange={(e) =>
+              onChangeStatus((e.currentTarget as HTMLSelectElement).value as ReadingStatus)}
+          >
+            {#each STATUS_OPTIONS as st (st)}
+              <option value={st}>{READING_STATUS_LABELS[st]}</option>
+            {/each}
+          </select>
+        </label>
+
         <button
           id="detail-fav-btn"
           class={["pill-btn", isFav && "fav-active"]}
@@ -184,6 +251,9 @@
           {#if item.language}
             <span class="badge badge-muted">{item.language.toUpperCase()}</span>
           {/if}
+          {#if currentStatus !== "unread"}
+            <span class="badge status-badge">{READING_STATUS_LABELS[currentStatus]}</span>
+          {/if}
         </div>
 
         <h1 class="detail-title">{item.title}</h1>
@@ -226,16 +296,29 @@
         {/if}
 
         <div class="actions-row">
-          {#if item.kind === "manga"}
+          {#if hasLocalCbz && libraryEntry?.localPath}
             <button
-              id="detail-read-first-btn"
+              id="detail-read-local-cbz-btn"
               class="pill-btn primary"
-              onclick={() => allChapters.length > 0 && onReadChapter(allChapters[0])}
-              disabled={allChapters.length === 0}
+              onclick={() => libraryEntry?.localPath && onReadLocalCbz(libraryEntry.localPath)}
             >
               <Icon name="eye" size={15} />
-              <span>Start Reading</span>
+              <span>Read Local CBZ</span>
             </button>
+          {/if}
+
+          {#if item.kind === "manga"}
+            {#if !hasLocalCbz}
+              <button
+                id="detail-read-first-btn"
+                class="pill-btn primary"
+                onclick={() => allChapters.length > 0 && onReadChapter(allChapters[0])}
+                disabled={allChapters.length === 0}
+              >
+                <Icon name="eye" size={15} />
+                <span>Start Reading</span>
+              </button>
+            {/if}
             {#if allChapters.length > 0}
               <button
                 class="pill-btn"
@@ -272,6 +355,50 @@
           {/if}
         </div>
 
+        <!-- Collections / Shelves row -->
+        <div class="collections-strip">
+          <span class="strip-label">
+            <Icon name="tag" size={13} />
+            <span>Shelves:</span>
+          </span>
+          <div class="collection-chips">
+            {#each mergedCollectionChoices as col (col)}
+              <button
+                class={["col-chip", itemCollections.includes(col) && "assigned"]}
+                onclick={() => toggleCollection(col)}
+              >
+                {#if itemCollections.includes(col)}
+                  <Icon name="check" size={11} />
+                {/if}
+                <span>{col}</span>
+              </button>
+            {/each}
+
+            {#if addingCollection}
+              <form
+                class="col-add-form"
+                onsubmit={(e) => {
+                  e.preventDefault();
+                  addNewCollection();
+                }}
+              >
+                <input
+                  type="text"
+                  class="inset-field"
+                  placeholder="New shelf…"
+                  bind:value={newColInput}
+                  onkeydown={(e) => e.key === "Escape" && (addingCollection = false)}
+                />
+              </form>
+            {:else}
+              <button class="col-chip add-col-btn" onclick={() => (addingCollection = true)}>
+                <Icon name="plus" size={11} />
+                <span>Add Shelf</span>
+              </button>
+            {/if}
+          </div>
+        </div>
+
         <!-- Direct download folder selector & Explorer shortcut -->
         <div class="folder-strip">
           <div class="folder-info">
@@ -302,7 +429,39 @@
       </div>
     </div>
 
-    {#if item.kind === "manga"}
+    {#if bookmarks.length > 0}
+      <section class="bookmarks-card glass-card">
+        <div class="bm-head">
+          <h2>
+            <Icon name="bookmark" size={15} filled />
+            <span>Saved Bookmarks</span>
+          </h2>
+          <span class="chapters-count">{bookmarks.length} pinned</span>
+        </div>
+
+        <div class="bm-list">
+          {#each bookmarks as bm (bm.id)}
+            <div class="bm-row">
+              <button class="bm-jump" onclick={() => onOpenBookmark(bm)}>
+                <Icon name="bookmark" size={13} filled />
+                <span class="bm-label">{bm.label}</span>
+                <span class="bm-date">{formatDate(bm.createdAt)}</span>
+              </button>
+              <button
+                class="pill-btn icon-only small-icon"
+                onclick={() => onRemoveBookmark(bm.id)}
+                title="Remove bookmark"
+                aria-label="Remove bookmark"
+              >
+                <Icon name="trash" size={12} />
+              </button>
+            </div>
+          {/each}
+        </div>
+      </section>
+    {/if}
+
+    {#if item.kind === "manga" && !item.id.startsWith("local:")}
       <section class="chapters-card glass-card">
         <div class="chapters-head">
           <div class="chapters-title-wrap">
@@ -471,6 +630,7 @@
   .detail-stage {
     position: relative;
     flex: 1;
+    min-width: 0;
     min-height: 0;
     overflow: hidden;
   }
@@ -491,7 +651,7 @@
     z-index: 2;
     height: 100%;
     overflow-y: auto;
-    padding: 8px 24px 36px;
+    padding: 12px 24px 36px;
     max-width: 1120px;
     margin: 0 auto;
     display: flex;
@@ -511,6 +671,28 @@
     display: flex;
     align-items: center;
     gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .status-select {
+    height: 32px;
+    padding: 0 26px 0 12px;
+    font-size: 12px;
+    font-weight: 600;
+    appearance: none;
+    background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+      linear-gradient(135deg, var(--muted) 50%, transparent 50%) !important;
+    background-position: calc(100% - 13px) 14px, calc(100% - 8px) 14px !important;
+    background-size: 5px 5px, 5px 5px !important;
+    background-repeat: no-repeat !important;
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
   }
 
   .ext-link {
@@ -554,6 +736,11 @@
     align-items: center;
     gap: 6px;
     flex-wrap: wrap;
+  }
+
+  .status-badge {
+    background: color-mix(in srgb, var(--ok) 18%, transparent);
+    color: var(--ok-text);
   }
 
   .detail-title {
@@ -620,6 +807,70 @@
     flex-wrap: wrap;
     gap: 8px;
     margin-top: 4px;
+  }
+
+  /* Collections row */
+  .collections-strip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding-top: 4px;
+  }
+
+  .strip-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--muted);
+    font-weight: 500;
+  }
+
+  .collection-chips {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .col-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 9px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--muted);
+    background: color-mix(in srgb, var(--text) 6%, transparent);
+    border: 1px solid var(--border);
+    transition: all var(--transition-fast);
+  }
+
+  .col-chip:hover {
+    color: var(--text);
+    background: color-mix(in srgb, var(--text) 11%, transparent);
+  }
+
+  .col-chip.assigned {
+    color: var(--accent-text);
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    border-color: color-mix(in srgb, var(--accent) 36%, transparent);
+    font-weight: 600;
+  }
+
+  .add-col-btn {
+    border-style: dashed;
+  }
+
+  .col-add-form input {
+    height: 24px;
+    width: 124px;
+    padding: 0 9px;
+    font-size: 11.5px;
+    outline: none;
   }
 
   .folder-strip {
@@ -697,6 +948,79 @@
   .saved-banner code {
     font-family: ui-monospace, monospace;
     font-size: 11.5px;
+  }
+
+  /* Bookmarks card */
+  .bookmarks-card {
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .bm-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .bm-head h2 {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--accent-text);
+  }
+
+  .bm-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .bm-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 10px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--text) 4%, transparent);
+  }
+
+  .bm-jump {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    text-align: left;
+    color: var(--text);
+    font-size: 12.5px;
+    min-width: 0;
+  }
+
+  .bm-jump:hover .bm-label {
+    color: var(--accent-text);
+  }
+
+  .bm-label {
+    flex: 1;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .bm-date {
+    font-size: 11px;
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+
+  .small-icon {
+    width: 26px;
+    height: 26px;
   }
 
   .chapters-card {

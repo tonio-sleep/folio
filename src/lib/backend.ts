@@ -1,18 +1,21 @@
 /**
- * Unified backend bridge for Folio v2.0.0.
- * - Tauri 2 desktop: native streaming search events, paginated zero-duplicate MangaDex volumes,
- *   6-way concurrent CBZ & volume downloads, real EPUB/HTML/TXT reader, native OS folder picker.
- * - Browser preview: progressive live search with dev proxy, volume grouping & deduplication,
- *   and instant curated fallback.
+ * Unified backend bridge for Folio v3.0.0.
+ * - Tauri 2 desktop: native streaming search events, direct MangaDex URL/UUID lookup,
+ *   smart relevance ranking, paginated zero-duplicate MangaDex volumes, 6-way concurrent
+ *   CBZ & volume downloads, offline local CBZ/EPUB/HTML/TXT reader, collections & bookmarks.
+ * - Browser preview: progressive live search with dev proxy, multi-page pagination,
+ *   volume grouping & deduplication, and instant curated fallback.
  */
 import type {
   BookContent,
   BookFormat,
+  Bookmark,
   CatalogItem,
   Chapter,
   ChapterPages,
   DownloadProgressPayload,
   LibraryEntry,
+  ReadingStatus,
   SearchBatchEvent,
   SearchQuery,
   SearchResult,
@@ -30,8 +33,9 @@ import {
   generateDemoMangaPages,
 } from "./catalogFallback";
 
-const STORAGE_LIBRARY_KEY = "folio.library.v2";
+const STORAGE_LIBRARY_KEY = "folio.library.v3";
 const STORAGE_SETTINGS_KEY = "folio.settings.v2";
+const STORAGE_RECENT_SEARCHES_KEY = "folio.recentSearches.v3";
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -66,6 +70,69 @@ function writeStorage(key: string, value: unknown): void {
   } catch {
     // Ignore storage quota issues
   }
+}
+
+export function loadRecentSearches(): string[] {
+  return readStorage<string[]>(STORAGE_RECENT_SEARCHES_KEY, []);
+}
+
+export function saveRecentSearch(query: string): string[] {
+  const trimmed = query.trim();
+  if (trimmed.length < 2) return loadRecentSearches();
+  const prev = loadRecentSearches().filter((s) => s.toLowerCase() !== trimmed.toLowerCase());
+  const next = [trimmed, ...prev].slice(0, 8);
+  writeStorage(STORAGE_RECENT_SEARCHES_KEY, next);
+  return next;
+}
+
+export function clearRecentSearches(): string[] {
+  writeStorage(STORAGE_RECENT_SEARCHES_KEY, []);
+  return [];
+}
+
+/**
+ * Extracts a MangaDex UUID from a bare UUID or a pasted mangadex.org/title/<uuid> URL.
+ */
+export function extractMangaDexUuid(input: string): string | null {
+  const m = input
+    .trim()
+    .match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+  return m ? m[0].toLowerCase() : null;
+}
+
+/**
+ * Client-side mirror of fl-core::relevance_score for smart cross-source ranking.
+ */
+export function relevanceScore(item: CatalogItem, rawQuery: string): number {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return 0;
+  const title = item.title.trim().toLowerCase();
+  const authors = item.authors.join(" ").toLowerCase();
+  let score = 0;
+
+  if (title === q) score += 10_000;
+  else if (title.startsWith(q)) score += 6_000;
+  else if (title.includes(q)) score += 3_500;
+
+  const tokens = q.split(/\s+/).filter((t) => t.length >= 2);
+  if (tokens.length > 0) {
+    let matched = 0;
+    for (const tok of tokens) {
+      if (title.includes(tok)) {
+        matched += 1;
+        score += 900;
+      } else if (authors.includes(tok)) {
+        matched += 1;
+        score += 450;
+      }
+    }
+    if (matched === tokens.length) score += 1_500;
+  }
+
+  if (item.coverUrl?.trim()) score += 400;
+  if (item.formats.some((f) => f.format !== "web")) score += 250;
+  score += Math.min(Math.floor((item.downloads ?? 0) / 500), 500);
+  return score;
 }
 
 export async function loadSettings(): Promise<Settings> {
@@ -105,6 +172,20 @@ export async function openPathInExplorer(path?: string | null): Promise<void> {
   }
 }
 
+export async function openLocalFile(): Promise<LibraryEntry | null> {
+  if (isTauriRuntime()) {
+    return tauriInvoke<LibraryEntry | null>("open_local_file");
+  }
+  return null;
+}
+
+export async function listLocalCbzPages(cbzPath: string): Promise<string[]> {
+  if (isTauriRuntime()) {
+    return tauriInvoke<string[]>("list_cbz_pages", { cbzPath });
+  }
+  return generateDemoMangaPages(cbzPath.split(/[\\/]/).pop() || "Local CBZ", "1", 10);
+}
+
 export async function loadLibrary(): Promise<LibraryEntry[]> {
   if (isTauriRuntime()) {
     return tauriInvoke<LibraryEntry[]>("list_library");
@@ -119,11 +200,22 @@ export async function loadLibrary(): Promise<LibraryEntry[]> {
       format: "cbz",
       fileSize: 48_250_000,
       addedAt: new Date(Date.now() - 86400_000 * 1).toISOString(),
-      lastOpenedAt: new Date(Date.now() - 3600_000 * 2).toISOString(),
+      lastOpenedAt: new Date(Date.now() - 3600_000 * 1).toISOString(),
       progressPercent: 68,
       lastChapterId: "demo-ch-frieren-1",
       lastPage: 12,
       favorite: true,
+      status: "reading",
+      collections: ["Manga Favorites", "Weekend Reads"],
+      bookmarks: [
+        {
+          id: "bm-frieren-1",
+          label: "Ch. 1 · Page 12 — Meteor shower farewell",
+          chapterId: "demo-ch-frieren-1",
+          page: 12,
+          createdAt: new Date(Date.now() - 3600_000 * 2).toISOString(),
+        },
+      ],
     },
     {
       item: CURATED_CATALOG[1],
@@ -133,8 +225,19 @@ export async function loadLibrary(): Promise<LibraryEntry[]> {
       addedAt: new Date(Date.now() - 86400_000 * 3).toISOString(),
       lastOpenedAt: new Date(Date.now() - 3600_000 * 5).toISOString(),
       progressPercent: 34,
-      lastPage: 42,
+      lastPage: 2,
       favorite: true,
+      status: "reading",
+      collections: ["Classics"],
+      bookmarks: [
+        {
+          id: "bm-frank-1",
+          label: "Letter II — Arctic expedition",
+          chapterIndex: 1,
+          page: 2,
+          createdAt: new Date(Date.now() - 3600_000 * 6).toISOString(),
+        },
+      ],
     },
     {
       item: CURATED_CATALOG[14],
@@ -142,10 +245,13 @@ export async function loadLibrary(): Promise<LibraryEntry[]> {
       format: "pdf",
       fileSize: 2_215_400,
       addedAt: new Date(Date.now() - 86400_000 * 5).toISOString(),
-      lastOpenedAt: null,
+      lastOpenedAt: new Date(Date.now() - 86400_000 * 1).toISOString(),
       progressPercent: 15,
       lastPage: 3,
       favorite: false,
+      status: "plan-to-read",
+      collections: ["Research"],
+      bookmarks: [],
     },
   ];
   writeStorage(STORAGE_LIBRARY_KEY, seeded);
@@ -167,9 +273,137 @@ export async function toggleFavoriteEntry(item: CatalogItem): Promise<LibraryEnt
       addedAt: new Date().toISOString(),
       progressPercent: 0,
       favorite: true,
+      status: "unread",
+      collections: [],
+      bookmarks: [],
     });
   }
   writeStorage(STORAGE_LIBRARY_KEY, entries);
+  return entries;
+}
+
+export async function setReadingStatus(
+  item: CatalogItem,
+  status: ReadingStatus,
+): Promise<LibraryEntry[]> {
+  if (isTauriRuntime()) {
+    await tauriInvoke("set_reading_status", { item, status });
+    return loadLibrary();
+  }
+  const entries = await loadLibrary();
+  const idx = entries.findIndex((e) => e.item.id === item.id);
+  if (idx >= 0) {
+    entries[idx] = {
+      ...entries[idx],
+      status,
+      progressPercent: status === "completed" ? 100 : entries[idx].progressPercent,
+    };
+  } else {
+    entries.unshift({
+      item,
+      addedAt: new Date().toISOString(),
+      progressPercent: status === "completed" ? 100 : 0,
+      favorite: false,
+      status,
+      collections: [],
+      bookmarks: [],
+    });
+  }
+  writeStorage(STORAGE_LIBRARY_KEY, entries);
+  return entries;
+}
+
+export async function setItemCollections(
+  item: CatalogItem,
+  collections: string[],
+): Promise<LibraryEntry[]> {
+  const cleaned = Array.from(new Set(collections.map((c) => c.trim()).filter(Boolean)));
+  if (isTauriRuntime()) {
+    await tauriInvoke("set_collections", { item, collections: cleaned });
+    return loadLibrary();
+  }
+  const entries = await loadLibrary();
+  const idx = entries.findIndex((e) => e.item.id === item.id);
+  if (idx >= 0) {
+    entries[idx] = { ...entries[idx], collections: cleaned };
+  } else {
+    entries.unshift({
+      item,
+      addedAt: new Date().toISOString(),
+      progressPercent: 0,
+      favorite: false,
+      status: "unread",
+      collections: cleaned,
+      bookmarks: [],
+    });
+  }
+  writeStorage(STORAGE_LIBRARY_KEY, entries);
+  return entries;
+}
+
+export async function addItemBookmark(
+  item: CatalogItem,
+  label: string,
+  chapterId?: string | null,
+  chapterIndex?: number | null,
+  page?: number | null,
+): Promise<LibraryEntry[]> {
+  if (isTauriRuntime()) {
+    await tauriInvoke("add_bookmark", {
+      item,
+      label,
+      chapterId: chapterId ?? null,
+      chapterIndex: chapterIndex ?? null,
+      page: page ?? null,
+    });
+    return loadLibrary();
+  }
+  const entries = await loadLibrary();
+  const idx = entries.findIndex((e) => e.item.id === item.id);
+  const bm: Bookmark = {
+    id: `bm-${Date.now().toString(36)}`,
+    label,
+    chapterId: chapterId ?? null,
+    chapterIndex: chapterIndex ?? null,
+    page: page ?? null,
+    createdAt: new Date().toISOString(),
+  };
+  if (idx >= 0) {
+    const prev = entries[idx].bookmarks ?? [];
+    entries[idx] = { ...entries[idx], bookmarks: [bm, ...prev] };
+  } else {
+    entries.unshift({
+      item,
+      addedAt: new Date().toISOString(),
+      lastOpenedAt: new Date().toISOString(),
+      progressPercent: 0,
+      favorite: false,
+      status: "reading",
+      collections: [],
+      bookmarks: [bm],
+    });
+  }
+  writeStorage(STORAGE_LIBRARY_KEY, entries);
+  return entries;
+}
+
+export async function removeItemBookmark(
+  itemId: string,
+  bookmarkId: string,
+): Promise<LibraryEntry[]> {
+  if (isTauriRuntime()) {
+    await tauriInvoke("remove_bookmark", { itemId, bookmarkId });
+    return loadLibrary();
+  }
+  const entries = await loadLibrary();
+  const idx = entries.findIndex((e) => e.item.id === itemId);
+  if (idx >= 0) {
+    entries[idx] = {
+      ...entries[idx],
+      bookmarks: (entries[idx].bookmarks ?? []).filter((b) => b.id !== bookmarkId),
+    };
+    writeStorage(STORAGE_LIBRARY_KEY, entries);
+  }
   return entries;
 }
 
@@ -191,6 +425,8 @@ export async function saveReadingProgress(
   const entries = await loadLibrary();
   const idx = entries.findIndex((e) => e.item.id === item.id);
   const now = new Date().toISOString();
+  const derivedStatus: ReadingStatus =
+    progressPercent >= 98 ? "completed" : progressPercent > 0 ? "reading" : "unread";
   if (idx >= 0) {
     entries[idx] = {
       ...entries[idx],
@@ -198,6 +434,12 @@ export async function saveReadingProgress(
       lastChapterId: lastChapterId ?? entries[idx].lastChapterId,
       lastPage: lastPage ?? entries[idx].lastPage,
       lastOpenedAt: now,
+      status:
+        progressPercent >= 98
+          ? "completed"
+          : entries[idx].status === "unread" || !entries[idx].status
+            ? derivedStatus
+            : entries[idx].status,
     };
   } else {
     entries.unshift({
@@ -208,6 +450,9 @@ export async function saveReadingProgress(
       lastChapterId: lastChapterId ?? null,
       lastPage: lastPage ?? null,
       favorite: false,
+      status: derivedStatus,
+      collections: [],
+      bookmarks: [],
     });
   }
   writeStorage(STORAGE_LIBRARY_KEY, entries);
@@ -224,10 +469,6 @@ export async function removeLibraryItem(itemId: string, deleteFile = false): Pro
   return entries;
 }
 
-/**
- * Pure client-side mirror of fl-core's zero-duplicate chapter canonicalizer & volume grouper
- * (used in browser preview mode; in Tauri desktop Rust executes the identical algorithm).
- */
 function normalizeNumKey(raw?: string | null): string | null {
   const s = (raw ?? "").trim();
   if (!s) return null;
@@ -337,8 +578,13 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 6500, signal?: Abor
   }
 }
 
-async function browserSearchGutenberg(q: string, limit: number, signal?: AbortSignal): Promise<CatalogItem[]> {
-  const url = `https://gutendex.com/books/?search=${encodeURIComponent(q)}`;
+async function browserSearchGutenberg(
+  q: string,
+  limit: number,
+  page = 1,
+  signal?: AbortSignal,
+): Promise<CatalogItem[]> {
+  const url = `https://gutendex.com/books/?search=${encodeURIComponent(q)}&page=${page}`;
   const data = await fetchJsonWithTimeout(url, 6500, signal);
   return (data.results ?? []).slice(0, limit).map((b: any): CatalogItem => {
     const formats = [];
@@ -377,8 +623,13 @@ async function browserSearchGutenberg(q: string, limit: number, signal?: AbortSi
   });
 }
 
-async function browserSearchOpenLibrary(q: string, limit: number, signal?: AbortSignal): Promise<CatalogItem[]> {
-  const url = `https://openlibrary.org/search.json?q=${encodeURIComponent(q || "classic")}&limit=${limit}&fields=key,title,author_name,first_publish_year,cover_i,cover_edition_key,ia,public_scan_b,language,subject,isbn,ratings_average,edition_count`;
+async function browserSearchOpenLibrary(
+  q: string,
+  limit: number,
+  page = 1,
+  signal?: AbortSignal,
+): Promise<CatalogItem[]> {
+  const url = `https://openlibrary.org/search.json?q=${encodeURIComponent(q || "classic")}&limit=${limit}&page=${page}&fields=key,title,author_name,first_publish_year,cover_i,cover_edition_key,ia,public_scan_b,language,subject,isbn,ratings_average,edition_count`;
   const data = await fetchJsonWithTimeout(url, 6500, signal);
   return (data.docs ?? []).map((d: any): CatalogItem => {
     const workId = String(d.key ?? "").replace(/^\/works\//, "");
@@ -423,52 +674,63 @@ function buildRatingParams(ratings?: string[]): string {
   return list.map((r) => `contentRating[]=${encodeURIComponent(r)}`).join("&");
 }
 
+function mapMangaDexEntry(m: any): CatalogItem {
+  const attr = m.attributes ?? {};
+  const title = attr.title?.en ?? attr.title?.["ja-ro"] ?? Object.values(attr.title ?? {})[0] ?? "Untitled Manga";
+  const desc = attr.description?.en ?? Object.values(attr.description ?? {})[0] ?? null;
+  const authors = (m.relationships ?? [])
+    .filter((r: any) => r.type === "author" && r.attributes?.name)
+    .map((r: any) => r.attributes.name);
+  const coverRel = (m.relationships ?? []).find((r: any) => r.type === "cover_art");
+  const coverFile = coverRel?.attributes?.fileName;
+  const coverUrl = coverFile
+    ? `https://uploads.mangadex.org/covers/${m.id}/${coverFile}.512.jpg`
+    : null;
+  const tags = (attr.tags ?? [])
+    .map((t: any) => t.attributes?.name?.en)
+    .filter(Boolean)
+    .slice(0, 5);
+  const sourceUrl = `https://mangadex.org/title/${m.id}`;
+  return {
+    id: `mangadex:${m.id}`,
+    source: "manga-dex",
+    kind: "manga",
+    title,
+    authors,
+    year: attr.year ?? null,
+    language: attr.originalLanguage ?? "ja",
+    description: desc,
+    coverUrl,
+    sourceUrl,
+    tags,
+    status: attr.status ? attr.status.charAt(0).toUpperCase() + attr.status.slice(1) : "Ongoing",
+    formats: [
+      { format: "cbz", label: "Save Chapter CBZ", url: sourceUrl },
+      { format: "web", label: "MangaDex", url: sourceUrl },
+    ],
+  };
+}
+
 async function browserSearchMangaDex(
   q: string,
   limit: number,
+  page = 1,
   ratings?: string[],
   signal?: AbortSignal,
 ): Promise<CatalogItem[]> {
+  const directUuid = extractMangaDexUuid(q);
+  if (directUuid && page === 1) {
+    const target = `https://api.mangadex.org/manga/${directUuid}?includes[]=cover_art&includes[]=author`;
+    const data = await fetchJsonWithTimeout(`/api/proxy?url=${encodeURIComponent(target)}`, 6500, signal);
+    return data.data ? [mapMangaDexEntry(data.data)] : [];
+  }
+
   const ratingParams = buildRatingParams(ratings);
   const orderParam = q.trim() ? "order[relevance]=desc" : "order[followedCount]=desc";
-  const target = `https://api.mangadex.org/manga?limit=${limit}&includes[]=cover_art&includes[]=author&${ratingParams}&${orderParam}${q ? `&title=${encodeURIComponent(q)}` : ""}`;
+  const offset = Math.max(0, page - 1) * limit;
+  const target = `https://api.mangadex.org/manga?limit=${limit}&offset=${offset}&includes[]=cover_art&includes[]=author&${ratingParams}&${orderParam}${q ? `&title=${encodeURIComponent(q)}` : ""}`;
   const data = await fetchJsonWithTimeout(`/api/proxy?url=${encodeURIComponent(target)}`, 6500, signal);
-  return (data.data ?? []).map((m: any): CatalogItem => {
-    const attr = m.attributes ?? {};
-    const title = attr.title?.en ?? attr.title?.["ja-ro"] ?? Object.values(attr.title ?? {})[0] ?? "Untitled Manga";
-    const desc = attr.description?.en ?? Object.values(attr.description ?? {})[0] ?? null;
-    const authors = (m.relationships ?? [])
-      .filter((r: any) => r.type === "author" && r.attributes?.name)
-      .map((r: any) => r.attributes.name);
-    const coverRel = (m.relationships ?? []).find((r: any) => r.type === "cover_art");
-    const coverFile = coverRel?.attributes?.fileName;
-    const coverUrl = coverFile
-      ? `https://uploads.mangadex.org/covers/${m.id}/${coverFile}.512.jpg`
-      : null;
-    const tags = (attr.tags ?? [])
-      .map((t: any) => t.attributes?.name?.en)
-      .filter(Boolean)
-      .slice(0, 5);
-    const sourceUrl = `https://mangadex.org/title/${m.id}`;
-    return {
-      id: `mangadex:${m.id}`,
-      source: "manga-dex",
-      kind: "manga",
-      title,
-      authors,
-      year: attr.year ?? null,
-      language: attr.originalLanguage ?? "ja",
-      description: desc,
-      coverUrl,
-      sourceUrl,
-      tags,
-      status: attr.status ? attr.status.charAt(0).toUpperCase() + attr.status.slice(1) : "Ongoing",
-      formats: [
-        { format: "cbz", label: "Save Chapter CBZ", url: sourceUrl },
-        { format: "web", label: "MangaDex", url: sourceUrl },
-      ],
-    };
-  });
+  return (data.data ?? []).map(mapMangaDexEntry);
 }
 
 function filterCurated(query: SearchQuery): CatalogItem[] {
@@ -492,6 +754,8 @@ function filterCurated(query: SearchQuery): CatalogItem[] {
     items = [...items].sort((a, b) => a.title.localeCompare(b.title));
   } else if (query.sort === "year-desc" || query.sort === "recent") {
     items = [...items].sort((a, b) => (b.year ?? -9999) - (a.year ?? -9999));
+  } else if (needle) {
+    items = [...items].sort((a, b) => relevanceScore(b, needle) - relevanceScore(a, needle));
   }
   return items;
 }
@@ -526,20 +790,29 @@ export async function searchCatalogStreaming(
     return { items, total: items.length, page: query.page, hasMore: false, warnings: [] };
   }
 
+  const page = Math.max(1, query.page || 1);
+  const directUuid = extractMangaDexUuid(query.q);
   const jobs: { source: SourceId; run: () => Promise<CatalogItem[]> }[] = [];
   const wantSource = (s: SourceId) => query.sources.length === 0 || query.sources.includes(s);
 
-  if ((!query.kind || query.kind === "book") && wantSource("gutenberg")) {
-    jobs.push({ source: "gutenberg", run: () => browserSearchGutenberg(query.q, 12, signal) });
-  }
-  if ((!query.kind || query.kind === "manga") && wantSource("manga-dex")) {
+  if (directUuid) {
     jobs.push({
       source: "manga-dex",
-      run: () => browserSearchMangaDex(query.q, 12, query.contentRatings, signal),
+      run: () => browserSearchMangaDex(query.q, 1, 1, query.contentRatings, signal),
     });
-  }
-  if ((!query.kind || query.kind === "book") && wantSource("open-library")) {
-    jobs.push({ source: "open-library", run: () => browserSearchOpenLibrary(query.q, 12, signal) });
+  } else {
+    if ((!query.kind || query.kind === "book") && wantSource("gutenberg")) {
+      jobs.push({ source: "gutenberg", run: () => browserSearchGutenberg(query.q, 12, page, signal) });
+    }
+    if ((!query.kind || query.kind === "manga") && wantSource("manga-dex")) {
+      jobs.push({
+        source: "manga-dex",
+        run: () => browserSearchMangaDex(query.q, 12, page, query.contentRatings, signal),
+      });
+    }
+    if ((!query.kind || query.kind === "book") && wantSource("open-library")) {
+      jobs.push({ source: "open-library", run: () => browserSearchOpenLibrary(query.q, 12, page, signal) });
+    }
   }
 
   const totalSources = jobs.length;
@@ -581,7 +854,7 @@ export async function searchCatalogStreaming(
     }),
   );
 
-  const fallbackMatches = filterCurated(query);
+  const fallbackMatches = page === 1 ? filterCurated(query) : [];
   const seen = new Set<string>();
   const merged = [...collected, ...fallbackMatches].filter((item) => {
     if (seen.has(item.id)) return false;
@@ -595,13 +868,15 @@ export async function searchCatalogStreaming(
     merged.sort((a, b) => a.title.localeCompare(b.title));
   } else if (query.sort === "year-desc" || query.sort === "recent") {
     merged.sort((a, b) => (b.year ?? -9999) - (a.year ?? -9999));
+  } else if (query.q.trim()) {
+    merged.sort((a, b) => relevanceScore(b, query.q) - relevanceScore(a, query.q));
   }
 
   return {
     items: merged,
     total: merged.length,
-    page: query.page,
-    hasMore: false,
+    page,
+    hasMore: !directUuid && page < 5 && collected.length >= 8,
     warnings: collected.length > 0 ? [] : warnings,
   };
 }
@@ -829,6 +1104,9 @@ export async function triggerDownload(
     lastChapterId: chapter?.id ?? existing?.lastChapterId ?? null,
     lastPage: existing?.lastPage ?? null,
     favorite: existing?.favorite ?? false,
+    status: existing?.status ?? "unread",
+    collections: existing?.collections ?? [],
+    bookmarks: existing?.bookmarks ?? [],
   };
   const updated = [entry, ...entries.filter((e) => e.item.id !== item.id)];
   writeStorage(STORAGE_LIBRARY_KEY, updated);
@@ -884,6 +1162,9 @@ export async function downloadVolume(
     lastChapterId: uniqueChapters[0]?.id ?? null,
     lastPage: 1,
     favorite: existing?.favorite ?? false,
+    status: existing?.status ?? "unread",
+    collections: existing?.collections ?? [],
+    bookmarks: existing?.bookmarks ?? [],
   };
   writeStorage(STORAGE_LIBRARY_KEY, [entry, ...entries.filter((e) => e.item.id !== item.id)]);
 

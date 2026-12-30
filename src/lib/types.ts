@@ -28,8 +28,13 @@ export type AccentName =
   | "yellow";
 
 export type ReaderMode = "single" | "double" | "strip";
+export type FitMode = "height" | "width" | "original";
 export type VolumeDownloadMode = "folder" | "single-cbz";
 export type ContentRating = "safe" | "suggestive" | "erotica" | "pornographic";
+export type ViewLayout = "grid" | "list";
+export type ReadingStatus = "unread" | "reading" | "completed" | "plan-to-read" | "on-hold";
+
+export type NavView = "discover" | "continue" | "library" | "favorites" | "collection";
 
 export interface FormatLink {
   format: BookFormat;
@@ -106,6 +111,15 @@ export interface BookContent {
   sourceNote: string;
 }
 
+export interface Bookmark {
+  id: string;
+  label: string;
+  chapterId?: string | null;
+  chapterIndex?: number | null;
+  page?: number | null;
+  createdAt: string;
+}
+
 export interface SearchQuery {
   q: string;
   kind?: MediaKind | null;
@@ -147,6 +161,9 @@ export interface LibraryEntry {
   lastChapterId?: string | null;
   lastPage?: number | null;
   favorite: boolean;
+  status?: ReadingStatus;
+  collections?: string[];
+  bookmarks?: Bookmark[];
 }
 
 export interface OpdsFeed {
@@ -256,3 +273,11 @@ export const SOURCES_META: readonly SourceMeta[] = [
     description: "Open-access scientific papers, preprints, and monographs in direct PDF.",
   },
 ];
+
+export const READING_STATUS_LABELS: Record<ReadingStatus, string> = {
+  unread: "Unread",
+  reading: "Reading",
+  "plan-to-read": "Plan to Read",
+  "on-hold": "On Hold",
+  completed: "Completed",
+};

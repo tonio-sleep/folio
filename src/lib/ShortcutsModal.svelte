@@ -6,17 +6,29 @@
   }
   let { onClose }: Props = $props();
 
-  const rows: [string[], string][] = [
+  const navRows: [string[], string][] = [
+    [["Ctrl", "K"], "Open Spotlight Command Palette"],
     [["/"], "Focus global search bar"],
+    [["Ctrl", "O"], "Open local EPUB, CBZ, PDF, or TXT file"],
+    [["["], "Toggle collapsible Library sidebar"],
     [["G"], "Toggle group by source in gallery"],
+    [["V"], "Switch Grid / List gallery view"],
     [["F"], "Toggle Favorites view"],
     [["D"], "Open Downloads drawer"],
     [["Ctrl", ","], "Open Settings"],
     [["?"], "Show keyboard shortcuts"],
-    [["←", "→"], "Previous / next page in reader"],
+  ];
+
+  const readerRows: [string[], string][] = [
+    [["←", "→"], "Previous / next page or chapter"],
     [["Space"], "Next page in manga reader"],
+    [["[" , "]"], "Previous / next chapter in reader"],
+    [["H"], "Toggle Immersive HUD (hide toolbars)"],
+    [["B"], "Add bookmark at current page / chapter"],
+    [["Ctrl", "F"], "Search full text inside e-book"],
     [["+", "-", "0"], "Zoom in, zoom out, or reset fit"],
-    [["Esc"], "Close modal, exit reader, or return to gallery"],
+    [["F11"], "Toggle fullscreen reading mode"],
+    [["Esc"], "Close modal, exit reader, or return"],
   ];
 </script>
 
@@ -37,24 +49,45 @@
       </button>
     </div>
 
-    <div class="grid">
-      {#each rows as [keys, label]}
-        <div class="row">
-          <span class="label">{label}</span>
-          <span class="keys">
-            {#each keys as k}
-              <span class="kbd">{k}</span>
-            {/each}
-          </span>
+    <div class="cols">
+      <div class="col">
+        <h3>Navigation &amp; Search</h3>
+        <div class="grid">
+          {#each navRows as [keys, label]}
+            <div class="row">
+              <span class="label">{label}</span>
+              <span class="keys">
+                {#each keys as k}
+                  <span class="kbd">{k}</span>
+                {/each}
+              </span>
+            </div>
+          {/each}
         </div>
-      {/each}
+      </div>
+
+      <div class="col">
+        <h3>Studio Reader</h3>
+        <div class="grid">
+          {#each readerRows as [keys, label]}
+            <div class="row">
+              <span class="label">{label}</span>
+              <span class="keys">
+                {#each keys as k}
+                  <span class="kbd">{k}</span>
+                {/each}
+              </span>
+            </div>
+          {/each}
+        </div>
+      </div>
     </div>
   </div>
 </div>
 
 <style>
   .shortcuts-sheet {
-    width: min(480px, 100%);
+    width: min(760px, 100%);
   }
 
   .head {
@@ -69,24 +102,39 @@
     font-weight: 700;
   }
 
+  .cols {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  .col h3 {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 8px;
+  }
+
   .grid {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 6px;
   }
 
   .row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 7px 10px;
-    border-radius: 10px;
+    gap: 10px;
+    padding: 6px 10px;
+    border-radius: 9px;
     background: color-mix(in srgb, var(--text) 4%, transparent);
   }
 
   .label {
-    font-size: 13px;
+    font-size: 12.5px;
     color: var(--text);
   }
 
@@ -94,5 +142,12 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
+    flex-shrink: 0;
+  }
+
+  @media (max-width: 680px) {
+    .cols {
+      grid-template-columns: 1fr;
+    }
   }
 </style>

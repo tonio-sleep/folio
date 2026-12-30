@@ -1,8 +1,9 @@
 //! Tauri 2 IPC commands bridging the Svelte 5 interface with `fl-sources` and `fl-library`.
 
 use fl_core::{
-    BookContent, BookFormat, CatalogItem, Chapter, ChapterPages, LibraryEntry, SearchQuery,
-    SearchResult, Settings, VolumeGroup, group_chapters_by_volume,
+    BookContent, BookFormat, CatalogItem, Chapter, ChapterPages, LibraryEntry, MediaKind,
+    ReadingStatus, SearchQuery, SearchResult, Settings, SourceId, VolumeGroup,
+    group_chapters_by_volume,
 };
 use fl_library::{DownloadOutcome, LibraryStore, VolumeDownloadOutcome};
 use fl_sources::SourceClient;
@@ -348,4 +349,152 @@ pub fn add_opds_feed(
 #[tauri::command]
 pub fn remove_opds_feed(state: State<'_, AppState>, feed_id: String) -> Result<Settings, String> {
     state.store.remove_opds_feed(&feed_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_reading_status(
+    state: State<'_, AppState>,
+    item: CatalogItem,
+    status: ReadingStatus,
+) -> Result<LibraryEntry, String> {
+    state
+        .store
+        .set_reading_status(item, status)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_collections(
+    state: State<'_, AppState>,
+    item: CatalogItem,
+    collections: Vec<String>,
+) -> Result<LibraryEntry, String> {
+    state
+        .store
+        .set_collections(item, collections)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn add_bookmark(
+    state: State<'_, AppState>,
+    item: CatalogItem,
+    label: String,
+    chapter_id: Option<String>,
+    chapter_index: Option<usize>,
+    page: Option<u32>,
+) -> Result<LibraryEntry, String> {
+    state
+        .store
+        .add_bookmark(item, label, chapter_id, chapter_index, page)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn remove_bookmark(
+    state: State<'_, AppState>,
+    item_id: String,
+    bookmark_id: String,
+) -> Result<Option<LibraryEntry>, String> {
+    state
+        .store
+        .remove_bookmark(&item_id, &bookmark_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_cbz_pages(cbz_path: String) -> Result<Vec<String>, String> {
+    let entries = fl_sources::reader::list_cbz_image_entries(std::path::Path::new(&cbz_path))?;
+    let base = if cfg!(target_os = "windows") {
+        "http://folio-img.localhost/cbz"
+    } else {
+        "folio-img://localhost/cbz"
+    };
+    let enc_path = urlencoding::encode(&cbz_path);
+    Ok(entries
+        .into_iter()
+        .map(|entry| format!("{base}?path={enc_path}&entry={}", urlencoding::encode(&entry)))
+        .collect())
+}
+
+#[tauri::command]
+pub async fn open_local_file(state: State<'_, AppState>) -> Result<Option<LibraryEntry>, String> {
+    let current = state
+        .store
+        .resolve_download_dir(None)
+        .unwrap_or_else(|_| PathBuf::from("."));
+
+    let picked = rfd::AsyncFileDialog::new()
+        .set_title("Open Local Book or Manga Archive")
+        .set_directory(&current)
+        .add_filter("Books & Manga", &["epub", "cbz", "pdf", "txt", "html", "htm"])
+        .pick_file()
+        .await;
+
+    let Some(handle) = picked else {
+        return Ok(None);
+    };
+
+    let path = handle.path().to_path_buf();
+    let path_str = path.to_string_lossy().into_owned();
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    let title = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Local File")
+        .to_string();
+
+    let (kind, format) = match ext.as_str() {
+        "cbz" => (MediaKind::Manga, BookFormat::Cbz),
+        "pdf" => (MediaKind::Paper, BookFormat::Pdf),
+        "txt" => (MediaKind::Book, BookFormat::Txt),
+        "html" | "htm" => (MediaKind::Book, BookFormat::Html),
+        _ => (MediaKind::Book, BookFormat::Epub),
+    };
+
+    let item = CatalogItem {
+        id: format!("local:{path_str}"),
+        source: SourceId::Opds,
+        kind,
+        title,
+        subtitle: Some("Local File".into()),
+        authors: vec!["Local Library".into()],
+        year: None,
+        language: Some("en".into()),
+        description: Some(format!("Opened from local disk: {path_str}")),
+        cover_url: None,
+        source_url: None,
+        tags: vec!["Local".into(), format.badge().to_string()],
+        rating: None,
+        downloads: None,
+        status: Some("Local".into()),
+        isbn: None,
+        formats: vec![],
+        chapter_count: None,
+    };
+
+    let file_size = std::fs::metadata(&path).ok().map(|m| m.len());
+    let entry = LibraryEntry {
+        item: item.clone(),
+        local_path: Some(path_str),
+        format: Some(format),
+        file_size,
+        sha256: None,
+        added_at: chrono::Utc::now(),
+        last_opened_at: Some(chrono::Utc::now()),
+        progress_percent: 0.0,
+        last_chapter_id: None,
+        last_page: Some(1),
+        favorite: false,
+        status: ReadingStatus::Reading,
+        collections: vec!["Local Files".into()],
+        bookmarks: vec![],
+    };
+
+    state.store.upsert_entry(entry.clone()).map_err(|e| e.to_string())?;
+    Ok(Some(entry))
 }

@@ -3,33 +3,47 @@
   import { generateCoverDataUri } from "./coverArt";
   import { formatNumber, resolveCoverUrl, sourceLabel } from "./prefs";
   import {
+    READING_STATUS_LABELS,
     SOURCES_META,
     type CatalogItem,
     type LibraryEntry,
     type MediaKind,
+    type NavView,
     type SortOrder,
     type SourceId,
+    type ViewLayout,
   } from "./types";
 
   interface Props {
     items: CatalogItem[];
+    continueEntries: LibraryEntry[];
     libraryMap: Map<string, LibraryEntry>;
-    activeView: "discover" | "library" | "favorites";
+    activeView: NavView;
+    activeCollection: string | null;
     selectedKind: MediaKind | null;
-    selectedSource: SourceId | null;
+    selectedSources: SourceId[];
     sortOrder: SortOrder;
     groupBySource: boolean;
+    viewLayout: ViewLayout;
     cardScale: number;
     isSearching: boolean;
     searchQuery: string;
     searchProgressText: string;
+    hasMore: boolean;
+    loadingMore: boolean;
+    isMatureOn: boolean;
     downloadDir: string;
     onSelectKind: (kind: MediaKind | null) => void;
-    onSelectSource: (source: SourceId | null) => void;
+    onToggleSource: (source: SourceId) => void;
+    onClearSources: () => void;
     onSelectSort: (sort: SortOrder) => void;
     onToggleGroup: () => void;
+    onChangeLayout: (layout: ViewLayout) => void;
     onScaleChange: (scale: number) => void;
+    onToggleMature: () => void;
+    onLoadMore: () => void;
     onOpenItem: (item: CatalogItem) => void;
+    onResumeEntry: (entry: LibraryEntry) => void;
     onToggleFavorite: (item: CatalogItem, e: MouseEvent) => void;
     onQuickDownload: (item: CatalogItem, e: MouseEvent) => void;
     onQuickRead: (item: CatalogItem, e: MouseEvent) => void;
@@ -39,23 +53,34 @@
 
   let {
     items,
+    continueEntries,
     libraryMap,
     activeView,
+    activeCollection,
     selectedKind,
-    selectedSource,
+    selectedSources,
     sortOrder,
     groupBySource,
+    viewLayout,
     cardScale,
     isSearching,
     searchQuery,
     searchProgressText,
+    hasMore,
+    loadingMore,
+    isMatureOn,
     downloadDir,
     onSelectKind,
-    onSelectSource,
+    onToggleSource,
+    onClearSources,
     onSelectSort,
     onToggleGroup,
+    onChangeLayout,
     onScaleChange,
+    onToggleMature,
+    onLoadMore,
     onOpenItem,
+    onResumeEntry,
     onToggleFavorite,
     onQuickDownload,
     onQuickRead,
@@ -81,6 +106,12 @@
     return item.kind.toUpperCase();
   }
 
+  function statusLabelFor(itemId: string): string | null {
+    const st = libraryMap.get(itemId)?.status;
+    if (!st || st === "unread") return null;
+    return READING_STATUS_LABELS[st];
+  }
+
   let grouped = $derived.by(() => {
     if (!groupBySource) return [{ label: "", items }];
     const map = new Map<string, CatalogItem[]>();
@@ -95,10 +126,27 @@
 
   let minCardWidth = $derived(Math.round(136 + cardScale * 22));
   let showSpotlight = $derived(
-    activeView === "discover" && !searchQuery.trim() && !selectedSource && items.length > 0,
+    activeView === "discover" &&
+      !searchQuery.trim() &&
+      selectedSources.length === 0 &&
+      items.length > 0,
+  );
+  let showContinueStrip = $derived(
+    activeView === "discover" &&
+      !searchQuery.trim() &&
+      selectedSources.length === 0 &&
+      selectedKind === null &&
+      continueEntries.length > 0,
   );
   let spotlightItem = $derived(showSpotlight ? items[0] : null);
   let spotlightCover = $derived(spotlightItem ? coverFor(spotlightItem) : "");
+  let viewHeading = $derived.by(() => {
+    if (activeView === "continue") return "Continue Reading";
+    if (activeView === "library") return "Your Library";
+    if (activeView === "favorites") return "Favorites";
+    if (activeView === "collection") return activeCollection || "Collection";
+    return null;
+  });
   let skeletonSlots = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 </script>
 
@@ -139,20 +187,31 @@
       {#if activeView === "discover"}
         <div class="source-chips" role="group" aria-label="Catalog sources">
           <button
-            class={["chip", selectedSource === null && "active"]}
-            onclick={() => onSelectSource(null)}
+            class={["chip", selectedSources.length === 0 && "active"]}
+            onclick={onClearSources}
           >
             All Sources
           </button>
-          {#each SOURCES_META as src}
+          {#each SOURCES_META as src (src.id)}
             <button
-              class={["chip", selectedSource === src.id && "active"]}
-              onclick={() => onSelectSource(selectedSource === src.id ? null : src.id)}
-              title={src.description}
+              class={["chip", selectedSources.includes(src.id) && "active"]}
+              onclick={() => onToggleSource(src.id)}
+              title={`${src.description} (Click to toggle multi-source filter)`}
             >
               {src.shortName}
             </button>
           {/each}
+
+          <button
+            id="quick-mature-chip"
+            class={["chip", "mature-chip", isMatureOn && "active"]}
+            onclick={onToggleMature}
+            title={isMatureOn
+              ? "18+ / Erotica MangaDex content is included — click to restrict to Safe & Suggestive"
+              : "Include Erotica & 18+ titles in MangaDex results"}
+          >
+            18+ {isMatureOn ? "On" : "Off"}
+          </button>
         </div>
       {/if}
     </div>
@@ -164,6 +223,28 @@
           {searchProgressText}
         </span>
       {/if}
+
+      <div class="seg-group layout-seg" role="group" aria-label="View layout">
+        <button
+          id="layout-grid-btn"
+          class={["seg-btn", "icon-seg", viewLayout === "grid" && "active"]}
+          onclick={() => onChangeLayout("grid")}
+          title="Grid view (V)"
+          aria-label="Grid view"
+        >
+          <Icon name="grid" size={13} />
+        </button>
+        <button
+          id="layout-list-btn"
+          class={["seg-btn", "icon-seg", viewLayout === "list" && "active"]}
+          onclick={() => onChangeLayout("list")}
+          title="Compact list view (V)"
+          aria-label="List view"
+        >
+          <Icon name="rows" size={13} />
+        </button>
+      </div>
+
       <label class="sort-wrap">
         <span class="sr-only">Sort order</span>
         <select
@@ -172,7 +253,7 @@
           value={sortOrder}
           onchange={(e) => onSelectSort((e.currentTarget as HTMLSelectElement).value as SortOrder)}
         >
-          <option value="relevance">Relevance</option>
+          <option value="relevance">Smart Relevance</option>
           <option value="popular">Most Popular</option>
           <option value="recent">Recently Updated</option>
           <option value="year-desc">Newest Year</option>
@@ -183,6 +264,77 @@
   </div>
 
   <div class="gallery-scroll">
+    {#if viewHeading}
+      <div class="view-banner">
+        <div>
+          <h1>{viewHeading}</h1>
+          <p>{items.length} {items.length === 1 ? "title" : "titles"} in this shelf</p>
+        </div>
+      </div>
+    {/if}
+
+    {#if showContinueStrip}
+      <section class="continue-section" aria-label="Continue Reading">
+        <div class="section-row-head">
+          <h2>
+            <Icon name="clock" size={14} />
+            <span>Continue Reading</span>
+          </h2>
+          <span class="section-sub">{continueEntries.length} in progress</span>
+        </div>
+
+        <div class="continue-strip">
+          {#each continueEntries.slice(0, 6) as entry (entry.item.id)}
+            <div class="continue-card glass-card">
+              <button class="continue-cover" onclick={() => onOpenItem(entry.item)}>
+                <img
+                  src={coverFor(entry.item)}
+                  alt={entry.item.title}
+                  referrerpolicy="no-referrer"
+                  onerror={() => {
+                    brokenCovers = { ...brokenCovers, [entry.item.id]: true };
+                  }}
+                />
+              </button>
+              <div class="continue-body">
+                <div class="continue-top">
+                  <span class="badge badge-accent">{sourceLabel(entry.item.source)}</span>
+                  <span class="continue-pct">{Math.round(entry.progressPercent)}%</span>
+                </div>
+                <button class="continue-title" onclick={() => onOpenItem(entry.item)}>
+                  {entry.item.title}
+                </button>
+                <span class="continue-meta">
+                  {entry.item.authors[0] ?? entry.item.kind}
+                  {#if entry.lastPage}
+                    · Page {entry.lastPage}
+                  {/if}
+                </span>
+                <div class="continue-bar">
+                  <div class="continue-fill" style="width: {Math.max(entry.progressPercent, 4)}%"></div>
+                </div>
+                <div class="continue-actions">
+                  <button
+                    class="pill-btn primary mini-resume"
+                    onclick={() => onResumeEntry(entry)}
+                  >
+                    <Icon name="eye" size={12} />
+                    <span>Resume</span>
+                  </button>
+                  <button
+                    class="pill-btn mini-details"
+                    onclick={() => onOpenItem(entry.item)}
+                  >
+                    Details
+                  </button>
+                </div>
+              </div>
+            </div>
+          {/each}
+        </div>
+      </section>
+    {/if}
+
     {#if spotlightItem}
       <section class="spotlight glass-card" aria-label="Featured spotlight">
         <div class="spotlight-bg" style="background-image: url('{spotlightCover}');"></div>
@@ -215,7 +367,9 @@
               {/if}
             </div>
             <h1 class="spot-title">{spotlightItem.title}</h1>
-            <p class="spot-desc">{spotlightItem.description || "Open-access edition ready to read or download."}</p>
+            <p class="spot-desc">
+              {spotlightItem.description || "Open-access edition ready to read or download."}
+            </p>
             <div class="spot-actions">
               <button
                 class="pill-btn primary"
@@ -224,10 +378,7 @@
                 <Icon name="eye" size={14} />
                 <span>{spotlightItem.kind === "manga" ? "Read Now" : "Open Reader"}</span>
               </button>
-              <button
-                class="pill-btn"
-                onclick={() => onOpenItem(spotlightItem)}
-              >
+              <button class="pill-btn" onclick={() => onOpenItem(spotlightItem)}>
                 <Icon name="download" size={14} />
                 <span>{spotlightItem.kind === "manga" ? "Browse Volumes & CBZ" : "Formats & Details"}</span>
               </button>
@@ -254,10 +405,14 @@
         <p>
           {#if activeView === "favorites"}
             Star any book or manga to pin it to your Favorites shelf.
+          {:else if activeView === "continue"}
+            Start reading any book or manga chapter and it will appear here for instant resume.
+          {:else if activeView === "collection"}
+            Open any book or manga detail page and assign it to “{activeCollection}”.
           {:else if activeView === "library"}
-            Download a book, chapter, or full volume to build your local library.
+            Download a book, chapter, or full volume — or press Ctrl+O to open a local EPUB/CBZ.
           {:else}
-            Try another title, author, or switch source filters above.
+            Try another title, author, paste a MangaDex URL, or switch source filters above.
           {/if}
         </p>
       </div>
@@ -270,120 +425,219 @@
           </div>
         {/if}
 
-        <div class="cover-grid" style="--card-min: {minCardWidth}px;">
-          {#each group.items as item (item.id)}
-            <article class="book-card">
-              <div
-                class="cover-frame"
-                role="button"
-                tabindex="0"
-                onclick={() => onOpenItem(item)}
-                onkeydown={(e) => e.key === "Enter" && onOpenItem(item)}
-              >
-                {#if !loadedCovers[item.id]}
-                  <div class="cover-shimmer shimmer"></div>
-                {/if}
-                <img
-                  src={coverFor(item)}
-                  alt={item.title}
-                  loading="lazy"
-                  referrerpolicy="no-referrer"
-                  class={[loadedCovers[item.id] && "decoded"]}
-                  onload={() => {
-                    loadedCovers = { ...loadedCovers, [item.id]: true };
-                  }}
-                  onerror={() => {
-                    brokenCovers = { ...brokenCovers, [item.id]: true };
-                    loadedCovers = { ...loadedCovers, [item.id]: true };
-                  }}
-                />
-
-                <span class="format-tag badge badge-dark">{primaryBadge(item)}</span>
-
-                {#if libraryMap.get(item.id)?.localPath}
-                  <span class="saved-dot" title="Saved locally">
-                    <Icon name="check" size={11} />
-                  </span>
-                {/if}
-
-                <button
-                  class={["star-btn", libraryMap.get(item.id)?.favorite && "starred"]}
-                  onclick={(e) => onToggleFavorite(item, e)}
-                  title={libraryMap.get(item.id)?.favorite ? "Remove from Favorites" : "Add to Favorites"}
-                  aria-label={libraryMap.get(item.id)?.favorite ? "Remove from Favorites" : "Add to Favorites"}
-                >
-                  <Icon name="star" size={13} filled={Boolean(libraryMap.get(item.id)?.favorite)} />
+        {#if viewLayout === "list"}
+          <div class="list-table">
+            {#each group.items as item (item.id)}
+              <article class="list-row glass-card">
+                <button class="list-thumb" onclick={() => onOpenItem(item)}>
+                  <img
+                    src={coverFor(item)}
+                    alt={item.title}
+                    loading="lazy"
+                    referrerpolicy="no-referrer"
+                    onerror={() => {
+                      brokenCovers = { ...brokenCovers, [item.id]: true };
+                    }}
+                  />
                 </button>
 
-                {#if (libraryMap.get(item.id)?.progressPercent ?? 0) > 0}
-                  <div class="progress-track" title={`${Math.round(libraryMap.get(item.id)?.progressPercent ?? 0)}% read`}>
-                    <div
-                      class="progress-fill"
-                      style="width: {libraryMap.get(item.id)?.progressPercent ?? 0}%"
-                    ></div>
+                <button class="list-info" onclick={() => onOpenItem(item)}>
+                  <div class="list-title-row">
+                    <span class="list-title">{item.title}</span>
+                    <span class="badge badge-accent">{sourceLabel(item.source)}</span>
+                    <span class="badge badge-muted">{primaryBadge(item)}</span>
+                    {#if statusLabelFor(item.id)}
+                      <span class="badge status-pill">{statusLabelFor(item.id)}</span>
+                    {/if}
                   </div>
-                {/if}
+                  <div class="list-sub">
+                    <span>{item.authors.join(", ") || sourceLabel(item.source)}</span>
+                    {#if item.year}
+                      <span>· {item.year > 0 ? item.year : `${Math.abs(item.year)} BCE`}</span>
+                    {/if}
+                    {#if item.downloads}
+                      <span>· {formatNumber(item.downloads)} reads</span>
+                    {/if}
+                    {#if (libraryMap.get(item.id)?.progressPercent ?? 0) > 0}
+                      <span class="list-prog">· {Math.round(libraryMap.get(item.id)?.progressPercent ?? 0)}% read</span>
+                    {/if}
+                  </div>
+                  {#if item.tags.length > 0}
+                    <div class="list-tags">
+                      {#each item.tags.slice(0, 4) as t}
+                        <span>{t}</span>
+                      {/each}
+                    </div>
+                  {/if}
+                </button>
 
-                <div class="cover-hover-bar">
+                <div class="list-actions">
                   <button
-                    class="hover-action primary-action"
+                    class="pill-btn primary list-btn"
                     onclick={(e) => onQuickRead(item, e)}
-                    title={item.kind === "manga" ? "Read chapters" : "Read now"}
                   >
                     <Icon name="eye" size={13} />
                     <span>Read</span>
                   </button>
                   <button
-                    class="hover-action"
+                    class="pill-btn icon-only"
                     onclick={(e) => onQuickDownload(item, e)}
-                    title={item.kind === "manga" ? "Browse volumes & save CBZ" : "Download"}
+                    title="Download"
+                    aria-label="Download"
                   >
-                    <Icon name="download" size={13} />
+                    <Icon name="download" size={14} />
+                  </button>
+                  <button
+                    class={["pill-btn", "icon-only", libraryMap.get(item.id)?.favorite && "starred-list"]}
+                    onclick={(e) => onToggleFavorite(item, e)}
+                    title="Toggle Favorite"
+                    aria-label="Toggle Favorite"
+                  >
+                    <Icon name="star" size={14} filled={Boolean(libraryMap.get(item.id)?.favorite)} />
                   </button>
                 </div>
-              </div>
-
-              <button class="card-meta" onclick={() => onOpenItem(item)}>
-                <span class="card-title" title={item.title}>{item.title}</span>
-                <span class="card-sub">
-                  <span class="card-author">{item.authors[0] || sourceLabel(item.source)}</span>
-                  {#if item.year}
-                    <span class="dot">·</span>
-                    <span>{item.year > 0 ? item.year : `${Math.abs(item.year)} BCE`}</span>
-                  {/if}
-                </span>
-                <span class="card-foot">
-                  <span class="source-mini">{sourceLabel(item.source)}</span>
-                  {#if item.downloads}
-                    <span class="dl-mini">{formatNumber(item.downloads)}</span>
-                  {:else if item.chapterCount}
-                    <span class="dl-mini">{item.chapterCount} ch</span>
-                  {/if}
-                </span>
-              </button>
-            </article>
-          {/each}
-
-          {#if isSearching}
-            {#each [1, 2, 3, 4] as s (s)}
-              <div class="skeleton-card">
-                <div class="skeleton-cover shimmer"></div>
-                <div class="skeleton-line wide shimmer"></div>
-                <div class="skeleton-line short shimmer"></div>
-              </div>
+              </article>
             {/each}
-          {/if}
-        </div>
+          </div>
+        {:else}
+          <div class="cover-grid" style="--card-min: {minCardWidth}px;">
+            {#each group.items as item (item.id)}
+              <article class="book-card">
+                <div
+                  class="cover-frame"
+                  role="button"
+                  tabindex="0"
+                  onclick={() => onOpenItem(item)}
+                  onkeydown={(e) => e.key === "Enter" && onOpenItem(item)}
+                >
+                  {#if !loadedCovers[item.id]}
+                    <div class="cover-shimmer shimmer"></div>
+                  {/if}
+                  <img
+                    src={coverFor(item)}
+                    alt={item.title}
+                    loading="lazy"
+                    referrerpolicy="no-referrer"
+                    class={[loadedCovers[item.id] && "decoded"]}
+                    onload={() => {
+                      loadedCovers = { ...loadedCovers, [item.id]: true };
+                    }}
+                    onerror={() => {
+                      brokenCovers = { ...brokenCovers, [item.id]: true };
+                      loadedCovers = { ...loadedCovers, [item.id]: true };
+                    }}
+                  />
+
+                  <span class="format-tag badge badge-dark">{primaryBadge(item)}</span>
+
+                  {#if libraryMap.get(item.id)?.localPath}
+                    <span class="saved-dot" title="Saved locally">
+                      <Icon name="check" size={11} />
+                    </span>
+                  {:else if statusLabelFor(item.id)}
+                    <span class="status-corner badge badge-dark">{statusLabelFor(item.id)}</span>
+                  {/if}
+
+                  <button
+                    class={["star-btn", libraryMap.get(item.id)?.favorite && "starred"]}
+                    onclick={(e) => onToggleFavorite(item, e)}
+                    title={libraryMap.get(item.id)?.favorite ? "Remove from Favorites" : "Add to Favorites"}
+                    aria-label={libraryMap.get(item.id)?.favorite ? "Remove from Favorites" : "Add to Favorites"}
+                  >
+                    <Icon name="star" size={13} filled={Boolean(libraryMap.get(item.id)?.favorite)} />
+                  </button>
+
+                  {#if (libraryMap.get(item.id)?.progressPercent ?? 0) > 0}
+                    <div
+                      class="progress-track"
+                      title={`${Math.round(libraryMap.get(item.id)?.progressPercent ?? 0)}% read`}
+                    >
+                      <div
+                        class="progress-fill"
+                        style="width: {libraryMap.get(item.id)?.progressPercent ?? 0}%"
+                      ></div>
+                    </div>
+                  {/if}
+
+                  <div class="cover-hover-bar">
+                    <button
+                      class="hover-action primary-action"
+                      onclick={(e) => onQuickRead(item, e)}
+                      title={item.kind === "manga" ? "Read chapters" : "Read now"}
+                    >
+                      <Icon name="eye" size={13} />
+                      <span>Read</span>
+                    </button>
+                    <button
+                      class="hover-action"
+                      onclick={(e) => onQuickDownload(item, e)}
+                      title={item.kind === "manga" ? "Browse volumes & save CBZ" : "Download"}
+                    >
+                      <Icon name="download" size={13} />
+                    </button>
+                  </div>
+                </div>
+
+                <button class="card-meta" onclick={() => onOpenItem(item)}>
+                  <span class="card-title" title={item.title}>{item.title}</span>
+                  <span class="card-sub">
+                    <span class="card-author">{item.authors[0] || sourceLabel(item.source)}</span>
+                    {#if item.year}
+                      <span class="dot">·</span>
+                      <span>{item.year > 0 ? item.year : `${Math.abs(item.year)} BCE`}</span>
+                    {/if}
+                  </span>
+                  <span class="card-foot">
+                    <span class="source-mini">{sourceLabel(item.source)}</span>
+                    {#if item.downloads}
+                      <span class="dl-mini">{formatNumber(item.downloads)}</span>
+                    {:else if item.chapterCount}
+                      <span class="dl-mini">{item.chapterCount} ch</span>
+                    {/if}
+                  </span>
+                </button>
+              </article>
+            {/each}
+
+            {#if isSearching}
+              {#each [1, 2, 3, 4] as s (s)}
+                <div class="skeleton-card">
+                  <div class="skeleton-cover shimmer"></div>
+                  <div class="skeleton-line wide shimmer"></div>
+                  <div class="skeleton-line short shimmer"></div>
+                </div>
+              {/each}
+            {/if}
+          </div>
+        {/if}
       {/each}
+
+      {#if activeView === "discover" && hasMore && !isSearching}
+        <div class="load-more-wrap">
+          <button
+            id="load-more-btn"
+            class="pill-btn"
+            onclick={onLoadMore}
+            disabled={loadingMore}
+          >
+            <Icon name="plus" size={14} />
+            <span>{loadingMore ? "Loading more titles…" : "Load More Results"}</span>
+          </button>
+        </div>
+      {/if}
     {/if}
   </div>
 
-  <!-- Lumina-style clean bottom status bar with direct download folder chooser -->
+  <!-- Clean bottom status bar -->
   <footer class="status-bar glass-bar">
     <div class="status-left">
       <span class="status-count">
         {items.length} {items.length === 1 ? "title" : "titles"}
       </span>
+      {#if selectedSources.length > 0}
+        <span class="status-sep">·</span>
+        <span class="status-filter-note">{selectedSources.map(sourceLabel).join(", ")}</span>
+      {/if}
       <span class="status-sep">·</span>
       <button
         id="status-folder-btn"
@@ -415,20 +669,22 @@
         <Icon name="layers" size={14} />
       </button>
 
-      <div class="zoom-control" title="Cover size">
-        <Icon name="grid" size={13} />
-        <input
-          id="gallery-zoom-slider"
-          type="range"
-          class="folio-slider"
-          min="1"
-          max="5"
-          step="1"
-          value={cardScale}
-          oninput={(e) => onScaleChange(Number((e.currentTarget as HTMLInputElement).value))}
-          aria-label="Cover grid size"
-        />
-      </div>
+      {#if viewLayout === "grid"}
+        <div class="zoom-control" title="Cover size">
+          <Icon name="grid" size={13} />
+          <input
+            id="gallery-zoom-slider"
+            type="range"
+            class="folio-slider"
+            min="1"
+            max="5"
+            step="1"
+            value={cardScale}
+            oninput={(e) => onScaleChange(Number((e.currentTarget as HTMLInputElement).value))}
+            aria-label="Cover grid size"
+          />
+        </div>
+      {/if}
     </div>
   </footer>
 </section>
@@ -438,6 +694,7 @@
     display: flex;
     flex-direction: column;
     flex: 1;
+    min-width: 0;
     min-height: 0;
   }
 
@@ -445,8 +702,8 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 4px 18px 10px;
+    gap: 10px;
+    padding: 8px 18px 10px;
     flex-shrink: 0;
     flex-wrap: wrap;
   }
@@ -455,7 +712,7 @@
   .filter-right {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     flex-wrap: wrap;
     min-width: 0;
   }
@@ -518,16 +775,33 @@
     font-weight: 600;
   }
 
+  .mature-chip {
+    font-weight: 600;
+  }
+
+  .mature-chip.active {
+    color: var(--warn-text, #f59e0b);
+    background: color-mix(in srgb, #f59e0b 16%, transparent);
+    border-color: color-mix(in srgb, #f59e0b 38%, transparent);
+  }
+
+  .icon-seg {
+    padding: 0 8px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
   .sort-select {
     height: 30px;
     padding: 0 26px 0 11px;
     font-size: 12px;
     appearance: none;
     background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
-      linear-gradient(135deg, var(--muted) 50%, transparent 50%);
-    background-position: calc(100% - 13px) 13px, calc(100% - 8px) 13px;
-    background-size: 5px 5px, 5px 5px;
-    background-repeat: no-repeat;
+      linear-gradient(135deg, var(--muted) 50%, transparent 50%) !important;
+    background-position: calc(100% - 13px) 13px, calc(100% - 8px) 13px !important;
+    background-size: 5px 5px, 5px 5px !important;
+    background-repeat: no-repeat !important;
   }
 
   .sr-only {
@@ -541,7 +815,144 @@
   .gallery-scroll {
     flex: 1;
     overflow-y: auto;
-    padding: 4px 18px 20px;
+    padding: 4px 18px 24px;
+  }
+
+  .view-banner {
+    margin-bottom: 14px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+  }
+
+  .view-banner h1 {
+    font-size: 20px;
+    font-weight: 750;
+    letter-spacing: -0.02em;
+  }
+
+  .view-banner p {
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+
+  /* Continue Reading shelf */
+  .continue-section {
+    margin-bottom: 18px;
+  }
+
+  .section-row-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 9px;
+  }
+
+  .section-row-head h2 {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .section-sub {
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+
+  .continue-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
+    gap: 12px;
+  }
+
+  .continue-card {
+    display: grid;
+    grid-template-columns: 64px 1fr;
+    gap: 12px;
+    padding: 10px;
+    align-items: center;
+  }
+
+  .continue-cover {
+    aspect-ratio: 2 / 3;
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 6px 14px rgba(0, 0, 0, 0.32);
+  }
+
+  .continue-cover img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  .continue-body {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .continue-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .continue-pct {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--accent-text);
+  }
+
+  .continue-title {
+    font-size: 13px;
+    font-weight: 650;
+    color: var(--text);
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .continue-meta {
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .continue-bar {
+    height: 4px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--text) 12%, transparent);
+    overflow: hidden;
+    margin: 2px 0 4px;
+  }
+
+  .continue-fill {
+    height: 100%;
+    background: var(--accent-fill);
+    border-radius: 999px;
+  }
+
+  .continue-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .mini-resume,
+  .mini-details {
+    height: 25px;
+    padding: 0 10px;
+    font-size: 11.5px;
   }
 
   /* Featured compact glass spotlight */
@@ -566,7 +977,7 @@
     position: relative;
     z-index: 2;
     display: grid;
-    grid-template-columns: 108px 1fr;
+    grid-template-columns: 104px 1fr;
     gap: 18px;
     align-items: center;
   }
@@ -612,7 +1023,7 @@
   }
 
   .spot-title {
-    font-size: 20px;
+    font-size: 19px;
     font-weight: 750;
     letter-spacing: -0.025em;
     line-height: 1.2;
@@ -660,13 +1071,122 @@
     color: var(--muted);
   }
 
+  /* Dense list view */
+  .list-table {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .list-row {
+    display: grid;
+    grid-template-columns: 46px 1fr auto;
+    align-items: center;
+    gap: 14px;
+    padding: 8px 12px;
+    transition: border-color var(--transition-fast), transform var(--transition-fast);
+  }
+
+  .list-row:hover {
+    border-color: color-mix(in srgb, var(--accent) 44%, transparent);
+  }
+
+  .list-thumb {
+    width: 46px;
+    aspect-ratio: 2 / 3;
+    border-radius: 7px;
+    overflow: hidden;
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.3);
+  }
+
+  .list-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  .list-info {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    text-align: left;
+    gap: 3px;
+    min-width: 0;
+  }
+
+  .list-title-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+
+  .list-title {
+    font-size: 13.5px;
+    font-weight: 650;
+    color: var(--text);
+  }
+
+  .list-sub {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .list-prog {
+    color: var(--accent-text);
+    font-weight: 600;
+  }
+
+  .list-tags {
+    display: flex;
+    gap: 5px;
+    flex-wrap: wrap;
+    margin-top: 2px;
+  }
+
+  .list-tags span {
+    font-size: 10.5px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--text) 6%, transparent);
+    color: var(--muted);
+  }
+
+  .status-pill {
+    background: color-mix(in srgb, var(--ok) 18%, transparent);
+    color: var(--ok-text);
+  }
+
+  .list-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .list-btn {
+    height: 28px;
+    padding: 0 12px;
+    font-size: 12px;
+  }
+
+  .starred-list {
+    color: var(--star);
+  }
+
+  /* Cover grid */
   .cover-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(var(--card-min, 178px), 1fr));
     gap: 16px 14px;
   }
 
-  /* Shimmer skeletons */
   .skeleton-card {
     display: flex;
     flex-direction: column;
@@ -794,6 +1314,13 @@
     background: color-mix(in srgb, var(--ok) 88%, #000);
     color: #0e1612;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  }
+
+  .status-corner {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    z-index: 3;
   }
 
   .star-btn {
@@ -945,6 +1472,12 @@
     font-weight: 500;
   }
 
+  .load-more-wrap {
+    display: flex;
+    justify-content: center;
+    padding: 20px 0 8px;
+  }
+
   .status-bar {
     display: flex;
     align-items: center;
@@ -971,11 +1504,20 @@
     white-space: nowrap;
   }
 
+  .status-filter-note {
+    font-size: 11.5px;
+    color: var(--accent-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 180px;
+  }
+
   .folder-chip {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    max-width: 340px;
+    max-width: 300px;
     height: 24px;
     padding: 0 9px;
     border-radius: 999px;

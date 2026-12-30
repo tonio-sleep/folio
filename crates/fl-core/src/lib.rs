@@ -279,6 +279,30 @@ pub struct SearchResult {
     pub warnings: Vec<String>,
 }
 
+/// Reading lifecycle status for library organization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReadingStatus {
+    #[default]
+    Unread,
+    Reading,
+    Completed,
+    PlanToRead,
+    OnHold,
+}
+
+/// A saved passage or page bookmark inside a book or manga.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bookmark {
+    pub id: String,
+    pub label: String,
+    pub chapter_id: Option<String>,
+    pub chapter_index: Option<usize>,
+    pub page: Option<u32>,
+    pub created_at: DateTime<Utc>,
+}
+
 /// A book or manga saved in the local Folio library.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -294,6 +318,12 @@ pub struct LibraryEntry {
     pub last_chapter_id: Option<String>,
     pub last_page: Option<u32>,
     pub favorite: bool,
+    #[serde(default)]
+    pub status: ReadingStatus,
+    #[serde(default)]
+    pub collections: Vec<String>,
+    #[serde(default)]
+    pub bookmarks: Vec<Bookmark>,
 }
 
 /// A user-configured OPDS 1.2/2.0 catalog feed (Calibre, Kavita, Komga, Standard Ebooks, etc.).
@@ -605,8 +635,97 @@ pub fn reading_progress_percent(current_page: u32, total_pages: u32) -> f32 {
     (ratio * 10.0).round() / 10.0
 }
 
-/// Deduplicate items by `(source, id)` and sort according to `SortOrder`.
+/// Extracts a MangaDex UUID if the user pasted a direct MangaDex title URL or UUID.
+pub fn extract_mangadex_uuid(input: &str) -> Option<String> {
+    let trimmed = input.trim();
+    let candidate = if let Some(rest) = trimmed.split("mangadex.org/title/").nth(1) {
+        rest.split(['/', '?', '#']).next()?
+    } else if let Some(rest) = trimmed.strip_prefix("mangadex:") {
+        rest
+    } else {
+        trimmed
+    };
+    let parts: Vec<&str> = candidate.split('-').collect();
+    if parts.len() == 5
+        && parts[0].len() == 8
+        && parts[1].len() == 4
+        && parts[2].len() == 4
+        && parts[3].len() == 4
+        && parts[4].len() == 12
+        && candidate.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+    {
+        Some(candidate.to_lowercase())
+    } else {
+        None
+    }
+}
+
+/// Computes a unified relevance score so exact title matches rank #1 across all sources.
+pub fn relevance_score(item: &CatalogItem, query: &str) -> i64 {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return item.downloads.unwrap_or(0) as i64;
+    }
+
+    let title = item.title.trim().to_lowercase();
+    let subtitle = item
+        .subtitle
+        .as_deref()
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    let mut score: i64 = 0;
+
+    if title == q || subtitle == q {
+        score += 10_000;
+    } else if title.starts_with(&q) || subtitle.starts_with(&q) {
+        score += 4_500;
+    } else if title.contains(&q) || subtitle.contains(&q) {
+        score += 2_200;
+    }
+
+    let tokens: Vec<&str> = q.split_whitespace().filter(|w| w.len() >= 2).collect();
+    if !tokens.is_empty() {
+        let title_hits = tokens.iter().filter(|t| title.contains(**t)).count();
+        if title_hits == tokens.len() {
+            score += 1_800;
+        } else {
+            score += (title_hits as i64) * 350;
+        }
+        let author_hits = item
+            .authors
+            .iter()
+            .filter(|a| {
+                let la = a.to_lowercase();
+                la == q || tokens.iter().all(|t| la.contains(*t))
+            })
+            .count();
+        score += (author_hits as i64) * 1_400;
+    }
+
+    if item.isbn.as_deref().is_some_and(|i| i.replace('-', "") == q.replace('-', "")) {
+        score += 9_000;
+    }
+    if item.cover_url.is_some() {
+        score += 180;
+    }
+    if item.preferred_format().is_some() {
+        score += 140;
+    }
+    if let Some(dl) = item.downloads
+        && dl > 0
+    {
+        score += ((dl as f64).log10() * 65.0) as i64;
+    }
+    score
+}
+
+/// Deduplicate items by `(source, id)` and sort according to `SortOrder` (with smart relevance ranking).
 pub fn deduplicate_and_sort(items: Vec<CatalogItem>, sort: SortOrder) -> Vec<CatalogItem> {
+    deduplicate_and_rank(items, sort, "")
+}
+
+pub fn deduplicate_and_rank(items: Vec<CatalogItem>, sort: SortOrder, query: &str) -> Vec<CatalogItem> {
     let mut seen = HashSet::new();
     let mut unique: Vec<CatalogItem> = items
         .into_iter()
@@ -614,7 +733,11 @@ pub fn deduplicate_and_sort(items: Vec<CatalogItem>, sort: SortOrder) -> Vec<Cat
         .collect();
 
     match sort {
-        SortOrder::Relevance => {}
+        SortOrder::Relevance => {
+            if !query.trim().is_empty() {
+                unique.sort_by(|a, b| relevance_score(b, query).cmp(&relevance_score(a, query)));
+            }
+        }
         SortOrder::Popular => {
             unique.sort_by(|a, b| b.downloads.unwrap_or(0).cmp(&a.downloads.unwrap_or(0)));
         }
@@ -768,5 +891,26 @@ mod tests {
         assert_eq!(format_bytes(512), "512 B");
         assert_eq!(format_bytes(2048), "2.0 KB");
         assert_eq!(format_bytes(3 * 1024 * 1024), "3.0 MB");
+    }
+
+    #[test]
+    fn extracts_mangadex_uuid_from_url_and_raw_id() {
+        assert_eq!(
+            extract_mangadex_uuid("https://mangadex.org/title/a96676e5-8ae2-425e-b549-7f15dd34a6d8/komi-can-t-communicate"),
+            Some("a96676e5-8ae2-425e-b549-7f15dd34a6d8".into())
+        );
+        assert_eq!(
+            extract_mangadex_uuid("mangadex:B0B721FF-C388-4486-AA0F-C2B0BB321512"),
+            Some("b0b721ff-c388-4486-aa0f-c2b0bb321512".into())
+        );
+        assert_eq!(extract_mangadex_uuid("frankenstein"), None);
+    }
+
+    #[test]
+    fn relevance_ranking_puts_exact_title_first() {
+        let exact = sample_item("1", "SMELL", Some(10), Some(2020));
+        let partial = sample_item("2", "The Sweet Smell of Victory", Some(99_000), Some(2019));
+        let ranked = deduplicate_and_rank(vec![partial, exact], SortOrder::Relevance, "smell");
+        assert_eq!(ranked[0].id, "1");
     }
 }

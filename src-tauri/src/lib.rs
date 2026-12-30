@@ -4,7 +4,7 @@ pub mod commands;
 use commands::AppState;
 use fl_library::LibraryStore;
 use fl_sources::SourceClient;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub fn build_state() -> AppState {
     let data_dir = dirs::data_local_dir()
@@ -23,11 +23,11 @@ pub fn build_state() -> AppState {
     }
 }
 
-fn extract_query_url(uri: &str) -> Option<String> {
+fn extract_query_param(uri: &str, key: &str) -> Option<String> {
     let query = uri.split_once('?')?.1;
     for pair in query.split('&') {
         if let Some((k, v)) = pair.split_once('=')
-            && k == "url"
+            && k == key
         {
             return urlencoding::decode(v).ok().map(|s| s.into_owned());
         }
@@ -48,7 +48,34 @@ pub fn run() {
             let uri_str = request.uri().to_string();
 
             tauri::async_runtime::spawn(async move {
-                let Some(target) = extract_query_url(&uri_str) else {
+                // Local offline CBZ page reader route: folio-img://localhost/cbz?path=...&entry=...
+                if uri_str.contains("/cbz?") {
+                    let path = extract_query_param(&uri_str, "path");
+                    let entry = extract_query_param(&uri_str, "entry");
+                    if let (Some(p), Some(e)) = (path, entry)
+                        && let Ok((bytes, mime)) =
+                            fl_sources::reader::read_cbz_entry_bytes(Path::new(&p), &e)
+                    {
+                        let resp = tauri::http::Response::builder()
+                            .status(200)
+                            .header("Content-Type", mime)
+                            .header("Cache-Control", "public, max-age=86400")
+                            .header("Access-Control-Allow-Origin", "*")
+                            .body(bytes)
+                            .unwrap();
+                        responder.respond(resp);
+                        return;
+                    }
+                    let resp = tauri::http::Response::builder()
+                        .status(404)
+                        .body(Vec::new())
+                        .unwrap();
+                    responder.respond(resp);
+                    return;
+                }
+
+                // Remote disk-cached cover proxy route: folio-img://localhost/?url=...
+                let Some(target) = extract_query_param(&uri_str, "url") else {
                     let resp = tauri::http::Response::builder()
                         .status(400)
                         .body(Vec::new())
@@ -99,9 +126,15 @@ pub fn run() {
             commands::download_volume,
             commands::pick_download_folder,
             commands::open_path_in_explorer,
+            commands::open_local_file,
+            commands::list_cbz_pages,
             commands::list_library,
             commands::toggle_favorite,
             commands::save_progress,
+            commands::set_reading_status,
+            commands::set_collections,
+            commands::add_bookmark,
+            commands::remove_bookmark,
             commands::remove_library_item,
             commands::get_settings,
             commands::save_settings,

@@ -124,7 +124,30 @@ fn content_rating_query_params(ratings: &[String]) -> String {
         .join("&")
 }
 
+#[derive(Debug, Deserialize)]
+struct SingleMangaResponse {
+    data: MangaData,
+}
+
 pub async fn search(client: &Client, query: &SearchQuery) -> Result<Vec<CatalogItem>, String> {
+    if let Some(uuid) = fl_core::extract_mangadex_uuid(&query.q) {
+        let url = format!(
+            "{API_BASE}/manga/{uuid}?includes[]=cover_art&includes[]=author&includes[]=artist"
+        );
+        let resp = client
+            .get(&url)
+            .send()
+            .await
+            .map_err(|e| format!("MangaDex direct lookup failed: {e}"))?;
+        if resp.status().is_success() {
+            let payload: SingleMangaResponse = resp
+                .json()
+                .await
+                .map_err(|e| format!("MangaDex decode failed: {e}"))?;
+            return Ok(parse_manga_list(vec![payload.data]));
+        }
+    }
+
     let limit = query.limit.clamp(1, 32);
     let offset = query.page.saturating_sub(1) * limit;
     let has_query = !query.q.trim().is_empty();

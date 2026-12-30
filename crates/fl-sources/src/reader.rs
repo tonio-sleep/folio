@@ -429,6 +429,56 @@ fn decode_entities(s: &str) -> String {
         .replace("&amp;", "&")
 }
 
+/// Lists image entries inside a local `.cbz` archive in natural sorted order.
+pub fn list_cbz_image_entries(cbz_path: &Path) -> Result<Vec<String>, String> {
+    let file = fs::File::open(cbz_path).map_err(|e| format!("Failed to open CBZ: {e}"))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("Invalid CBZ archive: {e}"))?;
+    let mut entries = Vec::new();
+    for i in 0..archive.len() {
+        if let Ok(entry) = archive.by_index(i) {
+            if entry.is_dir() {
+                continue;
+            }
+            let name = entry.name().to_string();
+            let lower = name.to_lowercase();
+            if lower.ends_with(".jpg")
+                || lower.ends_with(".jpeg")
+                || lower.ends_with(".png")
+                || lower.ends_with(".webp")
+                || lower.ends_with(".gif")
+            {
+                entries.push(name);
+            }
+        }
+    }
+    entries.sort();
+    Ok(entries)
+}
+
+/// Reads a single image entry from a local `.cbz` archive with its MIME type.
+pub fn read_cbz_entry_bytes(cbz_path: &Path, entry_name: &str) -> Result<(Vec<u8>, String), String> {
+    let file = fs::File::open(cbz_path).map_err(|e| format!("Failed to open CBZ: {e}"))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("Invalid CBZ archive: {e}"))?;
+    let mut entry = archive
+        .by_name(entry_name)
+        .map_err(|e| format!("Missing CBZ page {entry_name}: {e}"))?;
+    let mut bytes = Vec::with_capacity(entry.size() as usize);
+    entry
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("Failed reading CBZ page: {e}"))?;
+    let lower = entry_name.to_lowercase();
+    let mime = if lower.ends_with(".png") {
+        "image/png"
+    } else if lower.ends_with(".webp") {
+        "image/webp"
+    } else if lower.ends_with(".gif") {
+        "image/gif"
+    } else {
+        "image/jpeg"
+    };
+    Ok((bytes, mime.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

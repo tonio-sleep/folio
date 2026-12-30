@@ -1,8 +1,8 @@
 <div align="center">
 
-# Folio
+# Folio 3.0
 
-**A fast, calm book & manga lookup, reader, and library manager. Every edition in one clean window.**
+**A flagship book & manga lookup, Studio Reader, and local library manager. Every edition in one calm desktop window.**
 
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue)
 ![Platform: Windows | macOS | Linux](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6)
@@ -13,30 +13,36 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/folio-dark.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/folio-light.webp">
-  <img src="docs/images/folio-dark.webp" alt="Folio cover gallery in Glass design" width="860">
+  <img src="docs/images/folio-dark.webp" alt="Folio 3.0 workspace with collapsible sidebar, Continue Reading shelf, and Glass cover gallery" width="880">
 </picture>
 
 </div>
 
-Folio searches open-access book archives, scientific preprints, and MangaDex in one distraction-free desktop interface. Browse high-resolution covers, inspect chapter feeds, read manga or ebooks inside the built-in viewer, and download verified EPUB, PDF, TXT, or CBZ archives directly to your local library.
+Folio searches open-access book archives, scientific preprints, and MangaDex in one distraction-free desktop workspace. Browse high-resolution covers in Grid or List mode, organize titles into custom Shelves with reading statuses and bookmarks, read manga or EPUB/CBZ/PDF files inside the built-in **Studio Reader**, and download zero-duplicate volumes directly to your chosen folder.
 
-Built with Rust, Tauri 2, and Svelte 5, following a quiet, keyboard-first design inspired by [Lumina](https://github.com/Aseloth99/lumina).
+Built with Rust, Tauri 2, and Svelte 5, inspired by the calm, contrast-checked aesthetic of [Lumina](https://github.com/Aseloth99/lumina).
 
-## Highlights
+## What’s New in v3.0
 
-- **Fast progressive federated lookup** (`/`): queries Project Gutenberg, Open Library, Internet Archive, Standard Ebooks, arXiv, MangaDex, and custom OPDS catalogs concurrently with 5-minute TTL caching, live streaming batches, and shimmer loading states.
-- **Disk-cached high-res covers**: routes all book and manga cover artwork through a native disk-cached `folio-img://` proxy with zero-Referer MangaDex support and automatic Open Library multi-tier fallback (`cover_i` → `olid` → `ISBN`).
-- **Zero-duplicate MangaDex volumes & fast downloads**: full paginated chapter feeds grouped cleanly by volume, automatic canonical deduplication across scanlation groups and 0-page external links, 6-way concurrent page downloads, and one-click **Download Volume** (per-chapter `.cbz` folder or merged single-volume `.cbz`) plus **Download All Volumes**.
-- **Native folder picker & clean library organization**: choose any download folder directly from Settings, the title sheet, or the status bar (`Books/`, `Papers/`, `Manga/<Series>/Volume X/`), and open saved items straight in Windows Explorer.
-- **Real built-in EPUB, PDF & Manga reader**: parses real local or streamed EPUB/HTML/TXT books with a navigable Table of Contents, displays open-access PDFs inline, and reads manga with background 3-page preloading, Single / Double / Long Strip modes, RTL / LTR page turns, and a Lumina-style floating filmstrip dock.
-- **Two designs**, Glass and Neumorphic, each in System, Dark, or Light theme, with ten WCAG AA contrast-checked accent colors.
-- **A command line** for scripts and AI agents (`--cli`, JSON Lines output).
+- **Collapsible Glass Sidebar & Custom Collections**: Navigate Discover, Books, Manga, Papers, **Continue Reading**, Library, Favorites, and unlimited custom Shelves (`+` inline creator), plus quick **Open Local File (`Ctrl+O`)** and download folder shortcuts.
+- **Spotlight Command Palette (`Ctrl+K`)**: Jump straight to any title in your library, re-run recent searches, search all open catalogs, toggle 18+ filters, switch themes, or open local files without touching the mouse.
+- **Supercharged Federated Search**:
+  - **Multi-source chip filtering** (combine any subset of Gutenberg, Open Library, Internet Archive, Standard Ebooks, MangaDex, arXiv, and Custom OPDS feeds).
+  - **Smart cross-source relevance ranking** so exact title matches rank #1 across every provider.
+  - **Direct MangaDex URL / UUID paste**: paste any `mangadex.org/title/…` link directly into the search bar.
+  - **Focused Search Popover** with recent searches and quick topic/genre chips, quick **`18+` toggle pill**, **Grid / Compact List view (`V`)**, and **Load More Results** pagination.
+- **Continue Reading, Reading Status & Bookmarks**: Automatic frosted-glass Continue Reading strip with progress bars and one-click Resume; assign `Unread`, `Reading`, `Plan to Read`, `On Hold`, or `Completed` statuses and pin unlimited page/chapter bookmarks (`B`).
+- **Studio Reader (Manga & E-Books)**:
+  - **Manga Studio**: Single / Double (with Cover Page Offset) / Seamless or Spaced Long Strip modes, `Fit Height` / `Fit Width` / `1:1 Original`, zoom `50%–240%`, background 4-page preloading, **Reading Comfort** sliders (Brightness, Contrast, Warm Night Tint), **Immersive HUD (`H`)**, **Fullscreen (`F11`)**, and **offline local `.cbz` archive playback** via `folio-img://cbz`.
+  - **E-Book Studio**: Real local or streamed EPUB/HTML/TXT parser with navigable **Table of Contents**, **In-Book Full-Text Search (`Ctrl+F`)** with jump-to-match highlights, **Typography Studio (`Aa`)** (4 paper themes: Obsidian, Slate, Sepia, Paper; Serif/Sans/Mono; font size, line height, column width, text align), and estimated chapter reading time.
+- **Zero-Duplicate MangaDex Volumes & Native Folder Picker**: Full paginated chapter feeds grouped by volume, canonical deduplication across scanlation groups and 0-page external links, 6-way concurrent downloads, one-click **Download Volume** (per-chapter `.cbz` folder or merged single-volume `.cbz`), and **Open in Explorer**.
+- **Two Designs, Ten WCAG AA Accents**: Frosted Glass and Neumorphic designs in System, Dark, or Light mode, verified by automated contrast tests.
 
 <div align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/folio-detail-dark.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/folio-detail-light.webp">
-  <img src="docs/images/folio-detail-dark.webp" alt="Title details, download formats, and MangaDex chapter table" width="860">
+  <img src="docs/images/folio-detail-dark.webp" alt="Title details with reading status, custom shelves, saved bookmarks, and deduplicated MangaDex volumes" width="880">
 </picture>
 </div>
 
@@ -50,34 +56,43 @@ All built-in providers use official public or open-access APIs with zero API key
 | **Open Library** | Books | ISBN & edition lookup, ratings, cover art, open-access Internet Archive links |
 | **Internet Archive** | Books | Public-domain digitized texts in `EPUB`, `PDF`, and `TXT` |
 | **Standard Ebooks** | Books | Finely typeset public-domain `EPUB` catalog via OPDS |
-| **MangaDex** (v5 API) | Manga | Catalog search, cover art, chapter feeds, built-in reader, `CBZ` chapter packager |
+| **MangaDex** (v5 API) | Manga | Direct URL/title lookup, configurable content rating filter (`Safe`–`18+`), cover art, deduplicated volumes, `CBZ` packager |
 | **arXiv** | Papers | Open-access scientific papers & monographs with direct `PDF` downloads |
 | **Custom OPDS** | Books & Comics | Plug in any OPDS 1.2 Atom catalog (Calibre, Kavita, Komga, Feedbooks, etc.) |
+| **Local Disk (`Ctrl+O`)** | Offline | Open local `.epub`, `.cbz`, `.pdf`, `.txt`, and `.html` files straight into Studio Reader |
 
 <div align="center">
-<img src="docs/images/folio-reader-dark.webp" alt="Built-in distraction-free manga reader with floating glass filmstrip dock" width="860">
+<img src="docs/images/folio-reader-dark.webp" alt="Folio Studio Reader with Reading Comfort popover, Fit modes, Bookmarks, and floating filmstrip dock" width="880">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/folio-neumorphic-dark.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/folio-neumorphic-light.webp">
-  <img src="docs/images/folio-neumorphic-dark.webp" alt="Settings sheet in Neumorphic design with ten accent colors" width="860">
+  <img src="docs/images/folio-neumorphic-dark.webp" alt="Folio 3.0 in Neumorphic design" width="880">
 </picture>
 </div>
 
 ## Keyboard Shortcuts
 
-Press `?` anywhere in Folio to open the shortcut reference.
+Press `?` anywhere in Folio to open the full shortcut reference.
 
 | Keys | Action |
 |---|---|
-| `/` | Focus global search bar |
+| `Ctrl+K` | Open Spotlight Command Palette |
+| `/` | Focus global search bar & quick topics |
+| `Ctrl+O` | Open local EPUB, CBZ, PDF, or TXT file |
+| `[` | Toggle collapsible Sidebar (or previous chapter in Reader) |
+| `V` | Switch Grid / Compact List gallery view |
 | `G` | Toggle grouping by source in the gallery |
 | `F` | Toggle Favorites shelf |
 | `D` | Open Downloads drawer |
 | `Ctrl+,` | Open Settings |
-| `?` | Show keyboard shortcuts |
-| `←` `→`, `Space` | Previous / next page in the reader (respects RTL/LTR) |
-| `+` `-` `0` | Zoom in, zoom out, reset to 100% |
-| `Esc` | Close modal, exit reader, or return to the gallery |
+| `←` `→`, `Space` | Previous / next page or chapter in Studio Reader |
+| `[` `]` | Previous / next chapter in Studio Reader |
+| `H` | Toggle Immersive HUD (hide reader toolbars) |
+| `B` | Pin a bookmark at the current page or chapter |
+| `Ctrl+F` | Full-text search inside e-book |
+| `+` `-` `0` | Zoom in, zoom out, reset fit |
+| `F11` | Toggle fullscreen reading mode |
+| `Esc` | Close popover/modal, exit reader, or return to gallery |
 
 ## Command Line (for scripts and AI)
 
@@ -86,8 +101,8 @@ Press `?` anywhere in Folio to open the shortcut reference.
 | Command | What it does |
 |---|---|
 | `search <query> [--kind book\|manga\|paper] [--limit N]` | Federated lookup across all enabled open sources and custom OPDS feeds |
-| `chapters <mangadex-id> [lang]` | Lists MangaDex chapters, volumes, scanlation groups, and page counts |
-| `library` | Outputs all locally saved books, favorites, SHA-256 hashes, and reading progress |
+| `chapters <mangadex-id> [lang]` | Lists deduplicated MangaDex chapters, volumes, scanlation groups, and page counts |
+| `library` | Outputs all locally saved books, statuses, collections, bookmarks, SHA-256 hashes, and reading progress |
 | `sources` | Lists registered built-in catalog providers |
 | `help` / `version` | Prints command schema or version as JSON |
 
@@ -109,7 +124,7 @@ cd folio
 npm ci
 ```
 
-**Browser preview mode** (runs the full Svelte 5 interface in your browser with a built-in dev proxy for live APIs and instant curated fallback):
+**Browser preview mode** (runs the full Svelte 5 interface with a built-in dev proxy for live APIs and instant curated fallback):
 
 ```bash
 npm run dev
@@ -136,11 +151,11 @@ npm run build
 
 | Folder | What is in it |
 |---|---|
-| `crates/fl-core` | Shared domain models, deduplication/sorting, filename sanitization, reading-progress math |
-| `crates/fl-sources` | Async providers for Gutendex, Open Library, Internet Archive, Standard Ebooks, arXiv, MangaDex, and generic OPDS 1.2 |
-| `crates/fl-library` | Local JSON library store, streaming downloader with SHA-256 checksums, and `.cbz` chapter archiver |
-| `src-tauri` | Cross-platform Tauri 2 desktop shell, IPC commands, and headless `--cli` JSON-Lines mode |
-| `src` | Svelte 5 + TypeScript interface with Glass & Neumorphic themes, cover gallery, detail view, and reader |
+| `crates/fl-core` | Shared domain models, smart relevance ranking, MangaDex URL extraction, chapter deduplication, reading-progress math |
+| `crates/fl-sources` | Async providers for Gutendex, Open Library, Internet Archive, Standard Ebooks, arXiv, MangaDex, generic OPDS 1.2, and EPUB/CBZ readers |
+| `crates/fl-library` | Local JSON library store (statuses, collections, bookmarks), streaming downloader with SHA-256 checksums, and zero-duplicate `.cbz` volume archiver |
+| `src-tauri` | Cross-platform Tauri 2 desktop shell, `folio-img://` cover & local CBZ protocol, native file/folder pickers, IPC commands, and headless `--cli` mode |
+| `src` | Svelte 5 + TypeScript v3 workspace with Glass & Neumorphic themes, collapsible Sidebar, Command Palette, Grid/List Gallery, Detail View, and Studio Reader |
 | `tests` | Node test suite verifying WCAG AA contrast across all ten accent palettes |
 
 ## License

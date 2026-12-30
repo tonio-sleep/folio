@@ -17,6 +17,7 @@ custom-protocol = ["tauri/custom-protocol"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+chrono.workspace = true
 dirs = "6"
 fl-core = { path = "../crates/fl-core" }
 fl-library = { path = "../crates/fl-library" }
