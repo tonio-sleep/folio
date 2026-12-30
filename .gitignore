@@ -1,0 +1,18 @@
+# Dependencies
+node_modules/
+/target/
+src-tauri/target/
+
+# Build outputs
+/build/
+/.svelte-kit/
+/dist/
+*.tsbuildinfo
+
+# Local data & env
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+*.log

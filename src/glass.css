@@ -1,0 +1,106 @@
+/*
+ * Glass ("Cam") design mode for Folio — directly inspired by Lumina's signature frosted glass look.
+ * Replaces Neumorphic extruded shadows with crisp specular top edges, hairline borders,
+ * subtle neutral ambient light pools, and translucent blur layers.
+ */
+
+:root[data-style="glass"]:not([data-theme="dark"]) {
+  color-scheme: light;
+  --text: #15171b;
+  --muted: #4b515c;
+  --border: rgba(30, 36, 46, 0.11);
+
+  --g-base: #eef0f3;
+  --g-scene:
+    radial-gradient(620px 440px at 4% 0%, rgba(110, 178, 255, 0.28), transparent 72%),
+    radial-gradient(520px 400px at 96% 4%, rgba(102, 212, 200, 0.26), transparent 72%),
+    radial-gradient(480px 380px at 92% 96%, rgba(145, 214, 185, 0.22), transparent 72%),
+    radial-gradient(460px 340px at 8% 96%, rgba(255, 198, 162, 0.18), transparent 72%),
+    linear-gradient(165deg, #f4f5f7 0%, #e7eaef 100%);
+  --g-bar: rgba(255, 255, 255, 0.66);
+  --g-card: linear-gradient(155deg, rgba(255, 255, 255, 0.74) 0%, rgba(255, 255, 255, 0.46) 100%);
+  --g-pop: linear-gradient(155deg, rgba(255, 255, 255, 0.94) 0%, rgba(246, 248, 250, 0.9) 100%);
+  --g-blur: blur(20px) saturate(1.55);
+  --g-seg-on: rgba(255, 255, 255, 0.92);
+  --g-dim: rgba(28, 34, 44, 0.24);
+
+  --g-edge:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.78),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.98),
+    0 0 0 1px rgba(40, 48, 60, 0.09);
+  --g-drop: 0 14px 32px -12px rgba(20, 26, 36, 0.22), 0 2px 6px rgba(20, 26, 36, 0.07);
+  --raised: var(--g-edge), var(--g-drop);
+  --raised-sm:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.84),
+    inset 0 1px 0 #ffffff,
+    inset 0 0 0 999px rgba(255, 255, 255, 0.56),
+    0 0 0 1px rgba(40, 48, 60, 0.09),
+    0 2px 8px rgba(20, 26, 36, 0.1);
+  --raised-sm-hover:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.94),
+    inset 0 1px 0 #ffffff,
+    inset 0 0 0 999px rgba(255, 255, 255, 0.82),
+    0 0 0 1px rgba(40, 48, 60, 0.13),
+    0 4px 12px rgba(20, 26, 36, 0.14);
+  --inset:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.6),
+    inset 0 2px 6px rgba(24, 30, 40, 0.14),
+    inset 0 0 0 999px rgba(40, 48, 60, 0.06);
+  --inset-sm:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.55),
+    inset 0 1px 3px rgba(24, 30, 40, 0.13),
+    inset 0 0 0 999px rgba(40, 48, 60, 0.065);
+}
+
+:root[data-style="glass"][data-theme="dark"] {
+  color-scheme: dark;
+  --text: #eff1f5;
+  --muted: #a6aebc;
+  --border: rgba(255, 255, 255, 0.1);
+
+  --g-base: #131518;
+  --g-scene:
+    radial-gradient(620px 440px at 4% 0%, rgba(77, 208, 225, 0.1), transparent 70%),
+    radial-gradient(520px 380px at 96% 4%, rgba(92, 160, 255, 0.09), transparent 70%),
+    radial-gradient(480px 380px at 94% 98%, rgba(56, 208, 174, 0.08), transparent 70%),
+    radial-gradient(420px 320px at 6% 96%, rgba(255, 166, 114, 0.06), transparent 70%),
+    linear-gradient(165deg, #17191d 0%, #101215 100%);
+  --g-bar: rgba(24, 27, 32, 0.72);
+  --g-card: linear-gradient(155deg, rgba(255, 255, 255, 0.075) 0%, rgba(255, 255, 255, 0.03) 100%);
+  --g-pop: linear-gradient(155deg, rgba(38, 41, 48, 0.96) 0%, rgba(25, 27, 32, 0.94) 100%);
+  --g-blur: blur(22px) saturate(1.45);
+  --g-seg-on: rgba(255, 255, 255, 0.14);
+  --g-dim: rgba(0, 0, 0, 0.56);
+
+  --g-edge:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.09),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 0 0 1px rgba(0, 0, 0, 0.45);
+  --g-drop: 0 14px 32px -10px rgba(0, 0, 0, 0.62), 0 2px 6px rgba(0, 0, 0, 0.35);
+  --raised: var(--g-edge), var(--g-drop);
+  --raised-sm:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.11),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    inset 0 0 0 999px rgba(255, 255, 255, 0.055),
+    0 0 0 1px rgba(0, 0, 0, 0.38),
+    0 2px 8px rgba(0, 0, 0, 0.38);
+  --raised-sm-hover:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 0 0 999px rgba(255, 255, 255, 0.1),
+    0 0 0 1px rgba(0, 0, 0, 0.42),
+    0 4px 12px rgba(0, 0, 0, 0.45);
+  --inset:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.07),
+    inset 0 2px 6px rgba(0, 0, 0, 0.48),
+    inset 0 0 0 999px rgba(0, 0, 0, 0.22);
+  --inset-sm:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.07),
+    inset 0 1px 4px rgba(0, 0, 0, 0.42),
+    inset 0 0 0 999px rgba(0, 0, 0, 0.2);
+}
+
+:root[data-style="glass"] body {
+  background: var(--g-scene);
+  background-color: var(--g-base);
+}

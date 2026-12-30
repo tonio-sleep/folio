@@ -1,0 +1,255 @@
+/*
+ * Core layout and component surfaces for Folio.
+ * Works identically across Glass and Neumorphic designs in both Dark and Light themes.
+ */
+
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  position: relative;
+  overflow: hidden;
+}
+
+.glass-bar {
+  background: var(--surface);
+  box-shadow: var(--raised-sm);
+}
+
+:root[data-style="glass"] .glass-bar {
+  background: var(--g-bar);
+  backdrop-filter: var(--g-blur);
+  -webkit-backdrop-filter: var(--g-blur);
+}
+
+.glass-card {
+  background: var(--surface);
+  box-shadow: var(--raised);
+  border-radius: var(--radius-lg);
+}
+
+:root[data-style="glass"] .glass-card {
+  background: var(--g-card);
+  backdrop-filter: var(--g-blur);
+  -webkit-backdrop-filter: var(--g-blur);
+}
+
+.glass-pop {
+  background: var(--surface);
+  box-shadow: var(--raised);
+  border-radius: var(--radius-lg);
+}
+
+:root[data-style="glass"] .glass-pop {
+  background: var(--g-pop);
+  backdrop-filter: var(--g-blur);
+  -webkit-backdrop-filter: var(--g-blur);
+}
+
+.pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--raised-sm);
+  transition: transform var(--transition-fast), box-shadow var(--transition-fast), background var(--transition-fast), color var(--transition-fast);
+  white-space: nowrap;
+}
+
+:root[data-style="glass"] .pill-btn {
+  background: transparent;
+}
+
+.pill-btn:hover {
+  box-shadow: var(--raised-sm-hover);
+  transform: translateY(-0.5px);
+}
+
+.pill-btn:active {
+  transform: translateY(0.5px);
+  box-shadow: var(--inset-sm);
+}
+
+.pill-btn.active,
+:root[data-style="glass"] .pill-btn.active {
+  background: var(--accent-fill);
+  color: var(--on-accent);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--accent-fill) 36%, transparent);
+  font-weight: 600;
+}
+
+.pill-btn.icon-only {
+  width: 32px;
+  padding: 0;
+}
+
+.pill-btn.primary,
+:root[data-style="glass"] .pill-btn.primary {
+  background: var(--accent-fill);
+  color: var(--on-accent);
+  font-weight: 600;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    0 4px 14px color-mix(in srgb, var(--accent-fill) 34%, transparent);
+}
+
+.pill-btn.primary:hover {
+  filter: brightness(1.06);
+}
+
+.inset-field {
+  background: var(--bg);
+  box-shadow: var(--inset-sm);
+  border-radius: var(--radius-pill);
+  border: 0;
+}
+
+:root[data-style="glass"] .inset-field {
+  background: transparent;
+}
+
+.seg-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  box-shadow: var(--inset-sm);
+}
+
+.seg-btn {
+  height: 26px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  transition: background var(--transition-fast), color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.seg-btn:hover {
+  color: var(--text);
+}
+
+.seg-btn.active {
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--raised-sm);
+  font-weight: 600;
+}
+
+:root[data-style="glass"] .seg-btn.active {
+  background: var(--g-seg-on);
+}
+
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-family: ui-monospace, "Cascadia Code", "SF Mono", Menlo, monospace;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  border: 1px solid var(--border);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.badge-dark {
+  background: rgba(12, 14, 18, 0.78);
+  color: #f4f6fa;
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.badge-accent {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent-text);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.badge-muted {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--muted);
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: var(--g-dim, rgba(0, 0, 0, 0.45));
+  backdrop-filter: blur(8px);
+  animation: fadeIn 140ms ease;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(10px) scale(0.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.modal-sheet {
+  width: min(640px, 100%);
+  max-height: min(86vh, 720px);
+  overflow-y: auto;
+  padding: 22px 24px;
+  animation: slideUp 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* Custom Lumina-style clean range slider */
+input[type="range"].folio-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 16%, transparent);
+  outline: none;
+  cursor: pointer;
+}
+
+input[type="range"].folio-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--accent-fill);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
+  border: 2px solid #ffffff;
+  transition: transform var(--transition-fast);
+}
+
+input[type="range"].folio-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}

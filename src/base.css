@@ -1,0 +1,126 @@
+/*
+ * Base design tokens and Neumorphic surface system for Folio.
+ * Inspired by Lumina's calm, contrast-checked visual architecture:
+ * neutral surfaces, crisp hairline geometry, and WCAG AA accent tokens.
+ */
+
+:root {
+  --bg: #e8e9ec;
+  --surface: #eceef1;
+  --hi: #ffffff;
+  --lo: #c2c5cc;
+  --text: #16181c;
+  --muted: #585d68;
+  --border: rgba(24, 28, 36, 0.1);
+  --accent: #00acc1;
+  --accent-fill: #00acc1;
+  --accent-text: #00616a;
+  --on-accent: #141414;
+  --ok: #2ea85d;
+  --ok-text: #136430;
+  --warn: #e58a35;
+  --warn-text: #8a4509;
+  --bad: #dc4c44;
+  --bad-text: #a8271f;
+  --star: #f2b705;
+
+  --raised: 6px 6px 14px var(--lo), -6px -6px 14px var(--hi);
+  --raised-sm: 3px 3px 7px var(--lo), -3px -3px 7px var(--hi);
+  --raised-sm-hover: 4px 4px 9px var(--lo), -4px -4px 9px var(--hi);
+  --inset: inset 4px 4px 8px var(--lo), inset -4px -4px 8px var(--hi);
+  --inset-sm: inset 2px 2px 5px var(--lo), inset -2px -2px 5px var(--hi);
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+  --transition-fast: 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --transition-med: 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #1e2024;
+  --surface: #25272c;
+  --hi: #2f3238;
+  --lo: #121316;
+  --text: #eceef2;
+  --muted: #98a0ad;
+  --border: rgba(255, 255, 255, 0.09);
+  --accent: #4dd0e1;
+  --accent-fill: #4dd0e1;
+  --accent-text: #4dd0e1;
+  --on-accent: #141414;
+  --ok: #57d885;
+  --ok-text: #6ee398;
+  --warn: #ffb066;
+  --warn-text: #ffbd80;
+  --bad: #ff7b72;
+  --bad-text: #ff9c94;
+  --star: #ffd54f;
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Inter", "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  font-size: 13.5px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+a:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent-text) 82%, transparent);
+  outline-offset: 2px;
+}
+
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted) 32%, transparent);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--accent) 68%, transparent);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
