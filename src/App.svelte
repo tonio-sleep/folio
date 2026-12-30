@@ -133,6 +133,7 @@
           language: null,
           page: 1,
           limit: 32,
+          contentRatings: settings.contentRatings,
         },
         reqId,
         (batch) => {
@@ -179,18 +180,27 @@
     if (item.kind === "manga") {
       volumesLoading = true;
       try {
-        volumes = await fetchMangaVolumes(item, settings.mangaLang, settings.deduplicateChapters);
+        volumes = await fetchMangaVolumes(
+          item,
+          settings.mangaLang,
+          settings.deduplicateChapters,
+          settings.contentRatings,
+        );
       } finally {
         volumesLoading = false;
       }
     }
   }
 
-  async function reloadVolumes(lang = settings.mangaLang, dedup = settings.deduplicateChapters) {
+  async function reloadVolumes(
+    lang = settings.mangaLang,
+    dedup = settings.deduplicateChapters,
+    ratings = settings.contentRatings,
+  ) {
     if (!selectedItem || selectedItem.kind !== "manga") return;
     volumesLoading = true;
     try {
-      volumes = await fetchMangaVolumes(selectedItem, lang, dedup);
+      volumes = await fetchMangaVolumes(selectedItem, lang, dedup, ratings);
     } finally {
       volumesLoading = false;
     }
@@ -388,9 +398,18 @@
   }
 
   async function updateSettings(next: Settings) {
+    const prevRatings = (settings.contentRatings ?? []).join(",");
+    const nextRatings = (next.contentRatings ?? []).join(",");
     settings = next;
     applyLook(next);
     await persistSettings(next);
+    if (prevRatings !== nextRatings) {
+      if (selectedItem && selectedItem.kind === "manga") {
+        await reloadVolumes(next.mangaLang, next.deduplicateChapters, next.contentRatings);
+      } else if (searchQuery.trim()) {
+        await runSearch();
+      }
+    }
   }
 
   function handleGlobalKeydown(e: KeyboardEvent) {

@@ -4,6 +4,7 @@
   import {
     SOURCES_META,
     type AccentName,
+    type ContentRating,
     type DesignStyle,
     type ReaderMode,
     type Settings,
@@ -26,6 +27,13 @@
   let newFeedUrl = $state("");
   let activeTab = $state<"appearance" | "sources" | "reader">("appearance");
 
+  const RATING_OPTIONS: { id: ContentRating; label: string }[] = [
+    { id: "safe", label: "Safe" },
+    { id: "suggestive", label: "Suggestive" },
+    { id: "erotica", label: "Erotica" },
+    { id: "pornographic", label: "18+" },
+  ];
+
   function setTheme(theme: ThemeMode) {
     onUpdate({ ...settings, theme });
   }
@@ -44,6 +52,13 @@
       ? settings.enabledSources.filter((s) => s !== id)
       : [...settings.enabledSources, id];
     onUpdate({ ...settings, enabledSources: next.length ? next : [id] });
+  }
+
+  function toggleRating(rating: ContentRating) {
+    const current = settings.contentRatings ?? ["safe", "suggestive"];
+    const exists = current.includes(rating);
+    const next = exists ? current.filter((r) => r !== rating) : [...current, rating];
+    onUpdate({ ...settings, contentRatings: next.length ? next : ["safe"] });
   }
 
   function addOpdsFeed() {
@@ -167,6 +182,24 @@
       </div>
     {:else if activeTab === "sources"}
       <div class="section">
+        <div class="setting-block">
+          <h3>MangaDex Content Filter</h3>
+          <p class="hint">
+            Choose which MangaDex content ratings appear in search and chapter feeds. Enable Erotica or 18+ to include mature-rated titles.
+          </p>
+          <div class="inline-btns" style="flex-wrap: wrap;">
+            {#each RATING_OPTIONS as opt}
+              <button
+                id={`rating-${opt.id}`}
+                class={["pill-btn", (settings.contentRatings ?? ["safe", "suggestive"]).includes(opt.id) && "active"]}
+                onclick={() => toggleRating(opt.id)}
+              >
+                {opt.label}
+              </button>
+            {/each}
+          </div>
+        </div>
+
         <div class="setting-block">
           <h3>Built-in Open Catalogs</h3>
           <p class="hint">All built-in providers use official public or open-access APIs with zero keys required.</p>

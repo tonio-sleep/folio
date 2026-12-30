@@ -29,6 +29,7 @@ export type AccentName =
 
 export type ReaderMode = "single" | "double" | "strip";
 export type VolumeDownloadMode = "folder" | "single-cbz";
+export type ContentRating = "safe" | "suggestive" | "erotica" | "pornographic";
 
 export interface FormatLink {
   format: BookFormat;
@@ -113,6 +114,7 @@ export interface SearchQuery {
   language?: string | null;
   page: number;
   limit: number;
+  contentRatings?: ContentRating[];
 }
 
 export interface SearchBatchEvent {
@@ -168,6 +170,7 @@ export interface Settings {
   volumeDownloadMode: VolumeDownloadMode;
   organizeSubfolders: boolean;
   deduplicateChapters: boolean;
+  contentRatings: ContentRating[];
 }
 
 export interface DownloadTask {

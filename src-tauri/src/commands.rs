@@ -19,13 +19,16 @@ pub struct AppState {
 pub async fn search_catalog(
     app: AppHandle,
     state: State<'_, AppState>,
-    query: SearchQuery,
+    mut query: SearchQuery,
     request_id: Option<String>,
 ) -> Result<SearchResult, String> {
     let settings = state
         .store
         .load_settings()
         .map_err(|e| e.to_string())?;
+    if query.content_ratings.is_empty() {
+        query.content_ratings = settings.content_ratings.clone();
+    }
     let req_id = request_id.unwrap_or_default();
     Ok(state
         .sources
@@ -43,6 +46,7 @@ pub async fn get_manga_chapters(
     limit: Option<u32>,
     deduplicate: Option<bool>,
 ) -> Result<Vec<Chapter>, String> {
+    let settings = state.store.load_settings().unwrap_or_default();
     state
         .sources
         .get_manga_chapters(
@@ -50,6 +54,7 @@ pub async fn get_manga_chapters(
             language.as_deref(),
             limit.unwrap_or(400),
             deduplicate.unwrap_or(true),
+            &settings.content_ratings,
         )
         .await
 }
@@ -61,10 +66,17 @@ pub async fn get_manga_volumes(
     language: Option<String>,
     deduplicate: Option<bool>,
 ) -> Result<Vec<VolumeGroup>, String> {
+    let settings = state.store.load_settings().unwrap_or_default();
     let dedup = deduplicate.unwrap_or(true);
     let chapters = state
         .sources
-        .get_manga_chapters(&manga_id, language.as_deref(), 500, dedup)
+        .get_manga_chapters(
+            &manga_id,
+            language.as_deref(),
+            500,
+            dedup,
+            &settings.content_ratings,
+        )
         .await?;
     Ok(group_chapters_by_volume(chapters, false))
 }

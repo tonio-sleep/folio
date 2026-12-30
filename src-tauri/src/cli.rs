@@ -64,6 +64,7 @@ pub async fn run_cli(args: &[String], sources: &SourceClient, store: &LibrarySto
                         language: None,
                         page: 1,
                         limit,
+                        content_ratings: settings.content_ratings.clone(),
                     },
                     &settings.opds_feeds,
                 )
@@ -77,7 +78,11 @@ pub async fn run_cli(args: &[String], sources: &SourceClient, store: &LibrarySto
                 return 2;
             };
             let lang = args.get(2).map(String::as_str).or(Some("en"));
-            match sources.get_manga_chapters(manga_id, lang, 500, true).await {
+            let settings = store.load_settings().unwrap_or_default();
+            match sources
+                .get_manga_chapters(manga_id, lang, 500, true, &settings.content_ratings)
+                .await
+            {
                 Ok(chapters) => {
                     if cmd == "volumes" {
                         let vols = group_chapters_by_volume(chapters, false);

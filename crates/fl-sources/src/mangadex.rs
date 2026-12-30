@@ -101,18 +101,50 @@ struct AtHomeChapter {
     data_saver: Vec<String>,
 }
 
+fn content_rating_query_params(ratings: &[String]) -> String {
+    let valid: Vec<&str> = ratings
+        .iter()
+        .map(|s| s.trim().to_lowercase())
+        .filter_map(|s| match s.as_str() {
+            "safe" => Some("safe"),
+            "suggestive" => Some("suggestive"),
+            "erotica" => Some("erotica"),
+            "pornographic" => Some("pornographic"),
+            _ => None,
+        })
+        .collect();
+    let list = if valid.is_empty() {
+        vec!["safe", "suggestive"]
+    } else {
+        valid
+    };
+    list.into_iter()
+        .map(|r| format!("contentRating[]={r}"))
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
 pub async fn search(client: &Client, query: &SearchQuery) -> Result<Vec<CatalogItem>, String> {
     let limit = query.limit.clamp(1, 32);
     let offset = query.page.saturating_sub(1) * limit;
+    let has_query = !query.q.trim().is_empty();
     let order = match query.sort {
         SortOrder::Recent => "order[latestUploadedChapter]=desc",
         SortOrder::TitleAsc => "order[title]=asc",
         SortOrder::YearDesc => "order[year]=desc",
-        SortOrder::Popular | SortOrder::Relevance => "order[followedCount]=desc",
+        SortOrder::Popular => "order[followedCount]=desc",
+        SortOrder::Relevance => {
+            if has_query {
+                "order[relevance]=desc"
+            } else {
+                "order[followedCount]=desc"
+            }
+        }
     };
+    let ratings = content_rating_query_params(&query.content_ratings);
 
     let mut url = format!(
-        "{API_BASE}/manga?limit={limit}&offset={offset}&includes[]=cover_art&includes[]=author&includes[]=artist&contentRating[]=safe&contentRating[]=suggestive&{order}"
+        "{API_BASE}/manga?limit={limit}&offset={offset}&includes[]=cover_art&includes[]=author&includes[]=artist&{ratings}&{order}"
     );
     if !query.q.trim().is_empty() {
         url.push_str("&title=");
@@ -266,9 +298,11 @@ async fn fetch_feed_page(
     language: Option<&str>,
     offset: u32,
     page_size: u32,
+    content_ratings: &[String],
 ) -> Result<FeedResponse, String> {
+    let ratings = content_rating_query_params(content_ratings);
     let mut url = format!(
-        "{API_BASE}/manga/{raw_id}/feed?limit={page_size}&offset={offset}&includes[]=scanlation_group&order[volume]=asc&order[chapter]=asc&contentRating[]=safe&contentRating[]=suggestive"
+        "{API_BASE}/manga/{raw_id}/feed?limit={page_size}&offset={offset}&includes[]=scanlation_group&order[volume]=asc&order[chapter]=asc&{ratings}"
     );
     if let Some(lang) = language
         && !lang.is_empty()
@@ -301,10 +335,11 @@ pub async fn get_chapters(
     language: Option<&str>,
     max_entries: u32,
     deduplicate: bool,
+    content_ratings: &[String],
 ) -> Result<Vec<Chapter>, String> {
     let raw_id = manga_id.trim_start_matches("mangadex:");
     let page_size = 100u32;
-    let first = fetch_feed_page(client, raw_id, language, 0, page_size).await?;
+    let first = fetch_feed_page(client, raw_id, language, 0, page_size, content_ratings).await?;
 
     let cap = max_entries.clamp(100, 600);
     let total_to_fetch = first.total.min(cap);
@@ -325,7 +360,8 @@ pub async fn get_chapters(
             let c = client.clone();
             let id = raw_id.to_string();
             let l = language.map(str::to_string);
-            async move { fetch_feed_page(&c, &id, l.as_deref(), o, page_size).await }
+            let ratings = content_ratings.to_vec();
+            async move { fetch_feed_page(&c, &id, l.as_deref(), o, page_size, &ratings).await }
         });
         for res in join_all(futs).await {
             if let Ok(page) = res {

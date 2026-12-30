@@ -92,6 +92,7 @@ export const DEFAULT_SETTINGS: Settings = {
   volumeDownloadMode: "folder",
   organizeSubfolders: true,
   deduplicateChapters: true,
+  contentRatings: ["safe", "suggestive"],
 };
 
 export function resolveTheme(mode: ThemeMode, systemPrefersDark: boolean): "dark" | "light" {

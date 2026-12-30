@@ -239,6 +239,8 @@ pub struct SearchQuery {
     pub page: u32,
     #[serde(default = "default_limit")]
     pub limit: u32,
+    #[serde(default = "default_content_ratings")]
+    pub content_ratings: Vec<String>,
 }
 
 fn default_page() -> u32 {
@@ -247,6 +249,10 @@ fn default_page() -> u32 {
 
 fn default_limit() -> u32 {
     28
+}
+
+pub fn default_content_ratings() -> Vec<String> {
+    vec!["safe".into(), "suggestive".into()]
 }
 
 /// Progressive batch event emitted as each individual catalog provider responds.
@@ -320,6 +326,8 @@ pub struct Settings {
     pub organize_subfolders: bool,
     #[serde(default = "default_true")]
     pub deduplicate_chapters: bool,
+    #[serde(default = "default_content_ratings")]
+    pub content_ratings: Vec<String>,
 }
 
 fn default_volume_mode() -> String {
@@ -346,6 +354,7 @@ impl Default for Settings {
             volume_download_mode: default_volume_mode(),
             organize_subfolders: true,
             deduplicate_chapters: true,
+            content_ratings: default_content_ratings(),
         }
     }
 }

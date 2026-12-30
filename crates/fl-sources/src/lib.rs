@@ -73,13 +73,14 @@ impl SourceClient {
             .map(|f| f.url.as_str())
             .collect();
         format!(
-            "{}|{:?}|{:?}|{:?}|{}|{}|{}",
+            "{}|{:?}|{:?}|{:?}|{}|{}|{}|{}",
             query.q.trim().to_lowercase(),
             query.kind,
             query.sources,
             query.sort,
             query.page,
             query.limit,
+            query.content_ratings.join(","),
             feed_sig.join(",")
         )
     }
@@ -242,13 +243,15 @@ impl SourceClient {
         language: Option<&str>,
         max_entries: u32,
         deduplicate: bool,
+        content_ratings: &[String],
     ) -> Result<Vec<Chapter>, String> {
         let key = format!(
-            "{}:{}:{}:{}",
+            "{}:{}:{}:{}:{}",
             manga_id,
             language.unwrap_or("all"),
             max_entries,
-            deduplicate
+            deduplicate,
+            content_ratings.join(",")
         );
         if let Some(cached) = self.chapter_cache.read().await.get(&key)
             && cached.inserted_at.elapsed() < CACHE_TTL
@@ -256,8 +259,15 @@ impl SourceClient {
             return Ok(cached.value.clone());
         }
 
-        let chapters =
-            mangadex::get_chapters(&self.http, manga_id, language, max_entries, deduplicate).await?;
+        let chapters = mangadex::get_chapters(
+            &self.http,
+            manga_id,
+            language,
+            max_entries,
+            deduplicate,
+            content_ratings,
+        )
+        .await?;
         let mut guard = self.chapter_cache.write().await;
         if guard.len() > 64 {
             guard.clear();

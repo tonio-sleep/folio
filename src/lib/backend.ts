@@ -418,8 +418,20 @@ async function browserSearchOpenLibrary(q: string, limit: number, signal?: Abort
   });
 }
 
-async function browserSearchMangaDex(q: string, limit: number, signal?: AbortSignal): Promise<CatalogItem[]> {
-  const target = `https://api.mangadex.org/manga?limit=${limit}&includes[]=cover_art&includes[]=author&contentRating[]=safe&contentRating[]=suggestive&order[followedCount]=desc${q ? `&title=${encodeURIComponent(q)}` : ""}`;
+function buildRatingParams(ratings?: string[]): string {
+  const list = ratings && ratings.length > 0 ? ratings : ["safe", "suggestive"];
+  return list.map((r) => `contentRating[]=${encodeURIComponent(r)}`).join("&");
+}
+
+async function browserSearchMangaDex(
+  q: string,
+  limit: number,
+  ratings?: string[],
+  signal?: AbortSignal,
+): Promise<CatalogItem[]> {
+  const ratingParams = buildRatingParams(ratings);
+  const orderParam = q.trim() ? "order[relevance]=desc" : "order[followedCount]=desc";
+  const target = `https://api.mangadex.org/manga?limit=${limit}&includes[]=cover_art&includes[]=author&${ratingParams}&${orderParam}${q ? `&title=${encodeURIComponent(q)}` : ""}`;
   const data = await fetchJsonWithTimeout(`/api/proxy?url=${encodeURIComponent(target)}`, 6500, signal);
   return (data.data ?? []).map((m: any): CatalogItem => {
     const attr = m.attributes ?? {};
@@ -521,7 +533,10 @@ export async function searchCatalogStreaming(
     jobs.push({ source: "gutenberg", run: () => browserSearchGutenberg(query.q, 12, signal) });
   }
   if ((!query.kind || query.kind === "manga") && wantSource("manga-dex")) {
-    jobs.push({ source: "manga-dex", run: () => browserSearchMangaDex(query.q, 12, signal) });
+    jobs.push({
+      source: "manga-dex",
+      run: () => browserSearchMangaDex(query.q, 12, query.contentRatings, signal),
+    });
   }
   if ((!query.kind || query.kind === "book") && wantSource("open-library")) {
     jobs.push({ source: "open-library", run: () => browserSearchOpenLibrary(query.q, 12, signal) });
@@ -595,6 +610,7 @@ export async function fetchMangaVolumes(
   item: CatalogItem,
   language = "en",
   deduplicate = true,
+  contentRatings?: string[],
 ): Promise<VolumeGroup[]> {
   if (isTauriRuntime()) {
     return tauriInvoke<VolumeGroup[]>("get_manga_volumes", {
@@ -608,9 +624,10 @@ export async function fetchMangaVolumes(
     const rawId = item.id.replace(/^mangadex:/, "");
     const langParam =
       language && language !== "all" ? `&translatedLanguage[]=${encodeURIComponent(language)}` : "";
+    const ratingParams = buildRatingParams(contentRatings);
     const makeUrl = (offset: number) =>
       `/api/proxy?url=${encodeURIComponent(
-        `https://api.mangadex.org/manga/${rawId}/feed?limit=100&offset=${offset}&includes[]=scanlation_group&order[volume]=asc&order[chapter]=asc&contentRating[]=safe&contentRating[]=suggestive${langParam}`,
+        `https://api.mangadex.org/manga/${rawId}/feed?limit=100&offset=${offset}&includes[]=scanlation_group&order[volume]=asc&order[chapter]=asc&${ratingParams}${langParam}`,
       )}`;
 
     const first = await fetchJsonWithTimeout(makeUrl(0), 6500);
